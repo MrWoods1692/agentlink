@@ -1001,6 +1001,7 @@
     }
     const av = me.avatar_url ? `<img src="${AL.esc(me.avatar_url)}" alt="">` : AL.esc((me.nickname || 'U').slice(0, 1));
     const capOn = site.captcha_enabled !== false;
+    const emailVerifyOn = site.email_verification_enabled !== false;
     body.innerHTML = `
       <div class="form-grid-2" style="align-items:start">
         <div>
@@ -1027,10 +1028,14 @@
             </div>`).join('')}</div>
             <div class="mt-16">
               <div class="section-title" style="margin-bottom:8px">绑定新邮箱</div>
+              ${emailVerifyOn ? `
               <div class="row gap-8 wrap"><input class="input grow" id="bind-email-input" type="email" placeholder="新邮箱（须在知名邮箱白名单内）" style="min-width:180px"><button class="btn" id="bind-email-send">发送验证码</button></div>
               ${capOn ? '<div id="bind-email-captcha" class="mt-12"></div>' : ''}
               <div id="bind-email-msg"></div>
-              <div class="row gap-8 mt-12"><input class="input mono" id="bind-email-code" maxlength="6" placeholder="6 位邮箱验证码" style="max-width:180px"><button class="btn btn-primary" id="bind-email-verify">验证并绑定</button></div>
+              <div class="row gap-8 mt-12"><input class="input mono" id="bind-email-code" maxlength="6" placeholder="6 位邮箱验证码" style="max-width:180px"><button class="btn btn-primary" id="bind-email-verify">验证并绑定</button></div>` : `
+              <div class="alert alert-info" style="font-size:12.5px">当前已关闭邮箱验证码验证，输入新邮箱即可直接绑定（仍会校验邮箱白名单与占用情况）。</div>
+              <div class="row gap-8 wrap"><input class="input grow" id="bind-email-input" type="email" placeholder="新邮箱（须在知名邮箱白名单内）" style="min-width:180px"><button class="btn btn-primary" id="bind-email-verify">绑定邮箱</button></div>
+              <div id="bind-email-msg"></div>`}
             </div>
           </div>
 
@@ -1109,11 +1114,12 @@
     // Email management
     let bindCaptchaToken = '';
     let bindWidget = null;
-    if (capOn) {
+    if (capOn && emailVerifyOn && body.querySelector('#bind-email-captcha')) {
       bindWidget = AL.mountCaptcha(body.querySelector('#bind-email-captcha'), 'bind_email', (tok) => { bindCaptchaToken = tok; });
     }
     const bindMsg = body.querySelector('#bind-email-msg');
-    body.querySelector('#bind-email-send').addEventListener('click', async () => {
+    const bindSendBtn = body.querySelector('#bind-email-send');
+    if (bindSendBtn) bindSendBtn.addEventListener('click', async () => {
       const email = body.querySelector('#bind-email-input').value.trim();
       if (!email) { AL.toast('请输入要绑定的邮箱', 'err'); return; }
       if (capOn && !bindCaptchaToken) { AL.toast('请先完成滑块人机验证', 'err'); return; }
@@ -1125,9 +1131,16 @@
     });
     body.querySelector('#bind-email-verify').addEventListener('click', async () => {
       const email = body.querySelector('#bind-email-input').value.trim();
-      const code = body.querySelector('#bind-email-code').value.trim();
+      if (!email) { AL.toast('请输入要绑定的邮箱', 'err'); return; }
+      const codeEl = body.querySelector('#bind-email-code');
+      const bodyPayload = { email };
+      if (codeEl) {
+        const code = codeEl.value.trim();
+        if (!code) { AL.toast('请输入邮箱验证码', 'err'); return; }
+        bodyPayload.code = code;
+      }
       try {
-        await AL.api('/api/v1/account/emails/verify', { method: 'POST', body: { email, code } });
+        await AL.api('/api/v1/account/emails/verify', { method: 'POST', body: bodyPayload });
         AL.toast('新邮箱绑定成功');
         await AL.renderConsoleSecurity(root);
       } catch (e) { bindMsg.innerHTML = `<div class="alert alert-error mt-12" style="font-size:12.5px">${AL.esc(e.message)}</div>`; }
