@@ -403,8 +403,8 @@ Rust CLI 单二进制内嵌一个轻量化、现代暗黑美学的本地管理�
   - **下载页**：各系统安装说明、SHA256 校验提示、CLI 常用命令示例
   - **中继与排行榜页**：规则说明、贡献值计算公式与防自刷说明、匿名展示说明
   - **登录 / 注册 / 重置密码页**：欢迎语、密码规则提示、封禁申诉模板文案
-  - **用户协议 / 隐私政策 / 使用规范**：支持在线 Markdown 编辑与版本留痕
-- **发布与缓存机制**：配置变更保存后生成新 `config_version`，写入 PostgreSQL 并刷新 Redis 缓存；前端通过 `GET /api/v1/public/site-config` 携带版本号增量拉取，支持「草稿预览 → 一键发布 → 历史回滚」。所有富文本/Markdown 字段入库与渲染前强制执行 XSS 消毒。
+  - **用户协议 / 隐私政策 / 使用规范**：支持在线 Markdown 编辑，保存即生效
+- **发布与缓存机制**：配置变更保存后立即生效，更新 `config_version` 缓存令牌；前端通过 `GET /api/v1/public/site-config` 获取最新配置。页面 CMS 不设草稿、版本号或历史回滚。所有富文本/Markdown 字段入库与渲染前强制执行 XSS 消毒。
 
 ### 9.3 公告发布与管理系统
 
@@ -467,7 +467,7 @@ Rust CLI 单二进制内嵌一个轻量化、现代暗黑美学的本地管理�
 | `user_emails` | `id`, `user_id`, `email(UNIQUE)`, `is_primary`, `verified_at`, `created_at` | 多邮箱绑定表（支持主邮箱与备用邮箱，均需验证码验证） |
 | `user_oauth_accounts` | `id`, `user_id`, `provider(github/linuxdo)`, `provider_user_id`, `provider_username`, `provider_avatar`, `bound_at` | 联合唯一 `(provider, provider_user_id)`，支持 GitHub / LinuxDo 绑定与快捷登录 |
 | `site_settings` | `key(UNIQUE)`, `value_json`, `is_encrypted`, `is_public`, `updated_by`, `updated_at` | 全局配置（含 `admin_contact_email`、邮箱白名单、OAuth 参数与 SMTP/QQ 邮箱授权码，敏感项 AES-256-GCM 加密且 `is_public=false`） |
-| `page_configs` | `id`, `page_slug`, `section_key`, `content_json`, `version`, `status(draft/published)`, `updated_by`, `updated_at` | 官网及各网页全部页面信息的后台 CMS 动态配置表 |
+| `page_configs` | `id`, `page_slug`, `section_key`, `content_json`, `updated_by`, `updated_at` | 官网及各网页全部页面信息的后台 CMS 动态配置表，保存即生效，无版本/草稿/回滚 |
 | `announcements` | `id`, `title`, `content_md`, `category`, `level(info/important/urgent)`, `placements_json`, `target_scope`, `is_pinned`, `publish_at`, `expire_at`, `status`, `created_by`, `created_at` | 平台公告表（支持多端展示、置顶与定时上下线） |
 | `announcement_reads` | `announcement_id`, `user_id`, `read_at` | 联合唯一，记录用户公告已读状态 |
 | `device_keys` | `id`, `user_id`, `key_hash`, `key_prefix`, `key_last4`, `remark`, `acl_mode(allow_all/allow_list)`, `status(unbound/bound/revoked)`, `created_at` | Key 主表，1:1 绑定单台设备 |

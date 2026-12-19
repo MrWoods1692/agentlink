@@ -221,7 +221,7 @@ AGENTLINK_ADMIN_PASSWORD='你的强密码'
 
 - 页面 slug：`home`、`download`、`relay`、`auth`、`legal`（历史数据中若存在其他 slug 也会列出）。
 - 每个页面的内容是一个 JSON 对象：键为区块名（如 `home` 包含 `hero / bento / routing / pricing / faq / footer`；`download` 包含 `download`；`relay` 包含 `intro`；`auth` 包含 `login / register`；`legal` 包含 `terms / privacy / rules`），值为该区块的配置对象。
-- 右上角显示当前线上版本号（`vN`）、最后更新时间，以及是否存在未发布草稿。
+- 右上角显示最后更新时间；保存后立即生效，不设置草稿、版本号、历史记录或回滚。
 
 **可视化编辑界面：**
 
@@ -233,10 +233,10 @@ AGENTLINK_ADMIN_PASSWORD='你的强密码'
 **编辑流程：**
 
 1. 选择页面与区块，在中间表单中直接修改字段；列表项可点「添加一条 / 添加一项」或右侧垃圾桶按钮增删。
-2. 点击「保存草稿」：写入草稿，**线上不生效**。
-3. 点击「发布上线」：先隐式保存当前编辑内容，再生成新版本号并替换线上内容，同时记录到页面历史；公开接口立即返回新内容。
-4. 在下方「历史版本与回滚」中点击某版本的「回滚到此版本」：以该历史版本的内容生成一个**新的**发布版本（例如 v5 回滚到 v2 的内容会生成 v6），不会破坏历史记录。
-5. 点击「重新加载」丢弃本地未保存修改；移动端三栏自动堆叠，区块切换为横向标签。
+2. 点击「保存」：当前全部区块内容立即写入线上配置，公开接口同步返回新内容，页面缓存自动刷新。
+3. 点击「重新加载」丢弃本地未保存修改；移动端三栏自动堆叠，区块切换为横向标签。
+
+页面 CMS 不再保留草稿、版本号或历史回滚；如需恢复旧内容，请先复制原配置再手动改回。
 
 **安全说明**：页面 JSON 中如出现 `<script`、`javascript:`、`onerror=`、`onload=` 等危险片段，服务端会转义相关尖括号；前端渲染页面配置时始终按纯文本转义，公告与法律页 Markdown 也经过转义后渲染。
 
@@ -301,7 +301,7 @@ AGENTLINK_ADMIN_PASSWORD='你的强密码'
 | `user.register` / `auth.login_failed` / `auth.password_reset` / `auth.reset_code_requested` / `account.*` / `oauth.bind` / `oauth.unbind` | 注册、登录失败、重置密码、邮箱/资料/密码与第三方绑定等账号安全事件（`account.profile_updated`、`account.email_bound`、`account.primary_email_changed`、`account.email_removed`、`account.password_changed`、`account.avatar_updated`） |
 | `admin.user_ban` / `admin.user_unban` / `admin.user_kick` / `admin.user_type_changed` / `admin.role_changed` / `admin.key_unbind` | 用户处置与权限调整 |
 | `admin.settings_updated` / `admin.smtp_test` | 配置修改与邮件测试 |
-| `admin.page_draft_saved` / `admin.page_published` / `admin.page_rolled_back` | CMS 操作 |
+| `admin.page_saved` | CMS 页面配置保存 |
 | `admin.announcement_created` / `admin.announcement_updated` / `admin.announcement_status` / `admin.announcement_deleted` | 公告增删改与上下线 |
 | `admin.user_type_created` / `admin.user_type_updated` / `admin.user_type_deleted` | 用户类型维护 |
 | `key.create` / `key.reset` / `key.unbind` / `key.delete` / `key.acl_update` | Key 生命周期与 ACL 变更 |
@@ -335,7 +335,7 @@ A：用管理员账号登录后，控制台左侧栏底部「管理后台」；�
 A：这是按角色限制的：这两类敏感配置仅 `superadmin` 可修改，界面为只读展示。请使用超级管理员账号操作或先提升角色。
 
 **Q：修改配置后需要重启服务吗？**
-A：不需要。全站配置、页面发布、公告、用户类型、OAuth 与 SMTP 参数保存后均立即生效（热加载）。修改 `.env`/环境变量（如 `AGENTLINK_MASTER_KEY`、`PORT`）才需要重启。
+A：不需要。全站配置、页面 CMS、公告、用户类型、OAuth 与 SMTP 参数保存后均立即生效（热加载）。修改 `.env`/环境变量（如 `AGENTLINK_MASTER_KEY`、`PORT`）才需要重启。
 
 **Q：封禁用户后如何告知对方管理员邮箱？**
 A：封禁弹窗、API 错误包（`admin_email`）、CLI 终端提示与 Web Terminal 提示均会读取「站点配置 → 管理员联系邮箱」。修改该配置后立即生效。
@@ -344,4 +344,4 @@ A：封禁弹窗、API 错误包（`admin_email`）、CLI 终端提示与 Web Te
 A：站点内置图标为 `web/assets/logo.svg`；管理员/用户上传的头像经魔数校验并转码为 512px 以内 WebP 后保存在 `data/avatars/`，通过 `/uploads/avatars/...` 提供访问，被 `X-Content-Type-Options: nosniff` 与 `X-Frame-Options: DENY` 等安全头保护。
 
 **Q：如何验证管理员功能是否正常？**
-A：在独立的测试库上运行仓库自带冒烟测试，并设置 `AL_ADMIN_EMAIL` / `AL_ADMIN_PASSWORD` 指向该测试库的超级管理员：`AL_ADMIN_EMAIL=admin@example.com AL_ADMIN_PASSWORD=... python scripts/smoke_test.py`。测试会覆盖封禁/解封、公告、配置热更新、CMS 发布回滚、用户类型、中继与审计日志等 60 项检查，并写入测试数据，请勿在已上线生产库上直接运行。
+A：在独立的测试库上运行仓库自带冒烟测试，并设置 `AL_ADMIN_EMAIL` / `AL_ADMIN_PASSWORD` 指向该测试库的超级管理员：`AL_ADMIN_EMAIL=admin@example.com AL_ADMIN_PASSWORD=... python scripts/smoke_test.py`。测试会覆盖封禁/解封、公告、配置热更新、CMS 保存与公开读取、用户类型、中继与审计日志等检查，并写入测试数据，请勿在已上线生产库上直接运行。

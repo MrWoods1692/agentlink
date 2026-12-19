@@ -16,7 +16,7 @@
     users: ['用户管理', '检索用户、查看详情、封禁 / 解封、踢下线与调整类型角色'],
     announcements: ['公告管理', '发布与管理全站公告，支持多端展示、定时上下线与 XSS 清洗'],
     settings: ['站点配置', '全站文案、品牌、邮箱白名单、OAuth 与 SMTP/QQ 邮箱参数热生效'],
-    pages: ['页面 CMS', '官网各页面信息区块配置：草稿 → 发布 → 历史回滚'],
+    pages: ['页面 CMS', '官网各页面信息区块配置：可视化编辑，保存立即生效'],
     types: ['用户类型与策略', '动态维护用户类型、API 速率、Shell 超时与中继贡献权限（默认不限设备数）'],
     relays: ['中继节点管理', '审核与巡检官方 / 社区中继节点，支持停用与删除异常节点'],
     audit: ['安全审计日志', '管理员操作与关键安全事件留痕，防内部越权'],
@@ -667,7 +667,7 @@
 
     const render = (keepWorking) => {
       const p = pages[slug];
-      const sections = (p && (p.draft || p.published)) || {};
+      const sections = (p && p.sections) || {};
       if (!keepWorking) working = cmsClone(sections);
       const keys = Object.keys(sections);
       if (!keys.includes(activeSection)) activeSection = keys[0] || '';
@@ -677,14 +677,11 @@
           <div class="row gap-12 wrap">
             <span class="section-title" style="margin:0">选择页面</span>
             <select class="select" id="cms-slug" style="width:auto">${Object.keys(pages).map((s) => `<option value="${s}" ${s === slug ? 'selected' : ''}>${s}</option>`).join('')}</select>
-            <span class="badge badge-cyan">当前发布版本 v${p ? p.version : 1}</span>
-            ${p && p.draft ? '<span class="badge badge-amber">存在未发布草稿</span>' : ''}
-            <span class="muted" style="font-size:12px">更新于 ${p ? AL.fmtTime(p.updated_at) : '-'}</span>
+            <span class="muted" style="font-size:12px">更新于 ${p ? AL.fmtTime(p.updated_at) : '-'} · 保存后立即生效</span>
             <div class="seg" id="cms-mode"><button data-mode="visual" class="${mode === 'visual' ? 'active' : ''}">可视化</button><button data-mode="json" class="${mode === 'json' ? 'active' : ''}">高级 JSON</button></div>
             <div style="margin-left:auto" class="row gap-8">
               <button class="btn btn-sm" id="cms-reload">${AL.icon('refresh', 13)} 重新加载</button>
-              <button class="btn btn-sm" id="cms-save">保存草稿</button>
-              <button class="btn btn-sm btn-primary" id="cms-publish">${AL.icon('check', 13)} 发布上线</button>
+              <button class="btn btn-sm btn-primary" id="cms-save">${AL.icon('check', 13)} 保存</button>
             </div>
           </div>
         </div>
@@ -700,10 +697,7 @@
           <div class="muted mb-12" style="font-size:12px">可直接编辑完整区块 JSON；切换回「可视化」或保存时会校验格式。富文本在入库与渲染时均做消毒。</div>
           <textarea class="textarea" id="cms-json" rows="26" spellcheck="false">${AL.esc(JSON.stringify(working, null, 2))}</textarea>
         </div>
-        <div class="card mt-16">
-          <div class="section-title">历史版本与回滚</div>
-          ${(p && p.history || []).length ? (p.history || []).map((h) => `<div class="row between" style="padding:7px 0;border-bottom:1px solid var(--border);font-size:12px"><div><span class="mono">v${h.version}</span><div class="muted" style="font-size:11px">${AL.fmtTime(h.published_at)}</div></div><button class="btn btn-sm" data-cms-rollback="${h.version}">回滚到此版本</button></div>`).join('') : '<span class="muted" style="font-size:12.5px">暂无历史版本</span>'}
-        </div>`;
+        `;
 
       const editor = body.querySelector('#cms-editor');
       const previewBody = body.querySelector('#cms-preview-body');
@@ -788,28 +782,11 @@
         const sec = collect(); if (!sec) return;
         try {
           await AL.api(`/api/v1/admin/pages/${slug}`, { method: 'PUT', body: { sections: sec } });
-          AL.toast('草稿已保存（尚未影响线上）');
+          AL.state.pageCache = {};
+          AL.toast('已保存并生效，页面缓存已刷新');
           data = await AL.api('/api/v1/admin/pages'); Object.assign(pages, data.pages); render();
         } catch (err) { AL.toast(err.message, 'err'); }
       });
-      body.querySelector('#cms-publish').addEventListener('click', async () => {
-        const sec = collect(); if (!sec) return;
-        try {
-          await AL.api(`/api/v1/admin/pages/${slug}`, { method: 'PUT', body: { sections: sec } });
-          const res = await AL.api(`/api/v1/admin/pages/${slug}/publish`, { method: 'POST' });
-          AL.toast(`已发布上线 v${res.version}，页面缓存已刷新`);
-          AL.state.pageCache = {};
-          data = await AL.api('/api/v1/admin/pages'); Object.assign(pages, data.pages); render();
-        } catch (err) { AL.toast(err.message, 'err'); }
-      });
-      body.querySelectorAll('[data-cms-rollback]').forEach((b) => b.addEventListener('click', async () => {
-        try {
-          const res = await AL.api(`/api/v1/admin/pages/${slug}/rollback`, { method: 'POST', body: { version: Number(b.dataset.cmsRollback) } });
-          AL.toast(`已回滚并发布为 v${res.version}`);
-          AL.state.pageCache = {};
-          data = await AL.api('/api/v1/admin/pages'); Object.assign(pages, data.pages); render();
-        } catch (err) { AL.toast(err.message, 'err'); }
-      }));
       renderEditor();
     };
     render();

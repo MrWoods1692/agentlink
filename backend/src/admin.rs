@@ -28,9 +28,7 @@ pub fn admin_routes() -> Router<AppState> {
         .route("/api/v1/admin/settings", get(get_settings).put(put_settings))
         .route("/api/v1/admin/smtp/test", post(smtp_test))
         .route("/api/v1/admin/pages", get(list_pages))
-        .route("/api/v1/admin/pages/{slug}", put(save_page_draft))
-        .route("/api/v1/admin/pages/{slug}/publish", post(publish_page))
-        .route("/api/v1/admin/pages/{slug}/rollback", post(rollback_page))
+        .route("/api/v1/admin/pages/{slug}", put(save_page))
         .route("/api/v1/admin/announcements", get(list_admin_announcements).post(create_announcement))
         .route("/api/v1/admin/announcements/{id}", put(update_announcement).delete(delete_announcement))
         .route("/api/v1/admin/announcements/{id}/status", post(set_announcement_status))
@@ -884,27 +882,27 @@ async fn smtp_test(
 // Page CMS
 // ---------------------------------------------------------------------------
 
-async fn load_page_sections(pool: &sqlx::SqlitePool, slug: &str, status: &str) -> (Map<String, Value>, i64, Option<String>) {
-    let rows = sqlx::query("SELECT section_key, content_json, version, updated_at FROM page_configs WHERE page_slug = ? AND status = ?")
+async fn load_page_sections(
+    pool: &sqlx::SqlitePool,
+    slug: &str,
+) -> (Map<String, Value>, Option<String>) {
+    let rows = sqlx::query("SELECT section_key, content_json, updated_at FROM page_configs WHERE page_slug = ?")
         .bind(slug)
-        .bind(status)
         .fetch_all(pool)
         .await
         .unwrap_or_default();
     let mut sections = Map::new();
-    let mut version = 0i64;
     let mut updated_at: Option<String> = None;
     for r in rows {
         let key: String = r.get("section_key");
         let content: Value = serde_json::from_str(&r.get::<String, _>("content_json")).unwrap_or(Value::Null);
-        version = version.max(r.get::<i64, _>("version"));
         let ts: String = r.get("updated_at");
         if updated_at.as_ref().map(|x| &ts > x).unwrap_or(true) {
             updated_at = Some(ts);
         }
         sections.insert(key, content);
     }
-    (sections, version, updated_at)
+    (sections, updated_at)
 }
 
 async fn list_pages(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
@@ -924,31 +922,13 @@ async fn list_pages(State(state): State<AppState>, user: AuthUser) -> ApiResult<
         if pages.contains_key(slug.as_str()) {
             continue;
         }
-        let (published, pver, pupd) = load_page_sections(&state.pool, slug, "published").await;
-        let (draft, dver, _) = load_page_sections(&state.pool, slug, "draft").await;
-        let history_rows = sqlx::query("SELECT version, published_at, published_by FROM page_config_history WHERE page_slug = ? ORDER BY version DESC LIMIT 20")
-            .bind(slug)
-            .fetch_all(&state.pool)
-            .await
-            .unwrap_or_default();
-        let history: Vec<Value> = history_rows
-            .iter()
-            .map(|h| json!({
-                "version": h.get::<i64, _>("version"),
-                "published_at": h.get::<String, _>("published_at"),
-                "published_by": h.get::<Option<String>, _>("published_by"),
-            }))
-            .collect();
+        let (sections, updated_at) = load_page_sections(&state.pool, slug).await;
         pages.insert(
             slug.clone(),
             json!({
                 "slug": slug,
-                "published": Value::Object(published),
-                "draft": if draft.is_empty() { Value::Null } else { Value::Object(draft) },
-                "version": pver.max(dver),
-                "published_version": pver,
-                "updated_at": pupd,
-                "history": history,
+                "sections": Value::Object(sections),
+                "updated_at": updated_at,
             }),
         );
     }
@@ -960,7 +940,15 @@ pub struct PageSaveBody {
     pub sections: Map<String, Value>,
 }
 
-async fn save_page_draft(
+fn validate_slug(slug: &str) -> ApiResult<String> {
+    let s = slug.trim().to_ascii_lowercase();
+    if s.is_empty() || s.len() > 32 || !s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return Err(ApiError::bad_request("INVALID_SLUG", "页面标识仅允许字母、数字、下划线与短横线"));
+    }
+    Ok(s)
+}
+
+async fn save_page(
     State(state): State<AppState>,
     user: AuthUser,
     Path(slug): Path<String>,
@@ -973,104 +961,42 @@ async fn save_page_draft(
     if body.sections.is_empty() {
         return Err(ApiError::bad_request("EMPTY_SECTIONS", "sections 不能为空"));
     }
-    let (_, pver, _) = load_page_sections(&state.pool, &slug, "published").await;
+    let ts = now();
     let mut tx = state.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
-    sqlx::query("DELETE FROM page_configs WHERE page_slug = ? AND status = 'draft'")
-        .bind(&slug).execute(&mut *tx).await.ok();
+    sqlx::query("DELETE FROM page_configs WHERE page_slug = ?")
+        .bind(&slug)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
     for (section_key, content) in body.sections.iter() {
         let sk = sanitize_text(section_key, 40);
         if sk.is_empty() {
             continue;
         }
         let safe = sanitize_page_value(content);
-        sqlx::query("INSERT INTO page_configs (id, page_slug, section_key, content_json, version, status, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?)")
-            .bind(new_id("pg")).bind(&slug).bind(&sk).bind(safe.to_string()).bind(pver + 1).bind(&user.user_id).bind(now())
-            .execute(&mut *tx).await.map_err(|e| ApiError::internal(e.to_string()))?;
+        sqlx::query("INSERT INTO page_configs (id, page_slug, section_key, content_json, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(new_id("pg"))
+            .bind(&slug)
+            .bind(&sk)
+            .bind(safe.to_string())
+            .bind(&user.user_id)
+            .bind(&ts)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?;
     }
     tx.commit().await.map_err(|e| ApiError::internal(e.to_string()))?;
-    audit(&state.pool, Some(&user.user_id), "admin.page_draft_saved", Some("page"), Some(&slug), &ip, json!({"sections": body.sections.keys().cloned().collect::<Vec<_>>()})).await;
-    Ok(Json(json!({"ok": true, "status": "draft"})))
-}
-
-fn validate_slug(slug: &str) -> ApiResult<String> {
-    let s = slug.trim().to_ascii_lowercase();
-    if s.is_empty() || s.len() > 32 || !s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-        return Err(ApiError::bad_request("INVALID_SLUG", "页面标识仅允许字母、数字、下划线与短横线"));
-    }
-    Ok(s)
-}
-
-async fn publish_page_impl(state: &AppState, user_id: &str, slug: &str, sections: Map<String, Value>) -> ApiResult<i64> {
-    let (_, published_ver, _) = load_page_sections(&state.pool, slug, "published").await;
-    let max_hist: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(version),0) FROM page_config_history WHERE page_slug = ?")
-        .bind(slug).fetch_one(&state.pool).await.unwrap_or(0);
-    let new_version = published_ver.max(max_hist) + 1;
-    let ts = now();
-    let mut tx = state.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
-    sqlx::query("DELETE FROM page_configs WHERE page_slug = ? AND status IN ('published','draft')")
-        .bind(slug).execute(&mut *tx).await.ok();
-    for (k, v) in sections.iter() {
-        sqlx::query("INSERT INTO page_configs (id, page_slug, section_key, content_json, version, status, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, 'published', ?, ?)")
-            .bind(new_id("pg")).bind(slug).bind(k).bind(v.to_string()).bind(new_version).bind(user_id).bind(&ts)
-            .execute(&mut *tx).await.map_err(|e| ApiError::internal(e.to_string()))?;
-    }
-    sqlx::query("INSERT INTO page_config_history (id, page_slug, version, sections_json, published_by, published_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .bind(new_id("pgh")).bind(slug).bind(new_version).bind(Value::Object(sections.clone()).to_string()).bind(user_id).bind(&ts)
-        .execute(&mut *tx).await.map_err(|e| ApiError::internal(e.to_string()))?;
-    tx.commit().await.map_err(|e| ApiError::internal(e.to_string()))?;
-    Ok(new_version)
-}
-
-async fn publish_page(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(slug): Path<String>,
-    headers: axum::http::HeaderMap,
-) -> ApiResult<Json<Value>> {
-    require_admin(&user)?;
-    let ip = client_ip(&headers);
-    let slug = validate_slug(&slug)?;
-    let (draft, _, _) = load_page_sections(&state.pool, &slug, "draft").await;
-    let sections = if draft.is_empty() {
-        let (published, _, _) = load_page_sections(&state.pool, &slug, "published").await;
-        published
-    } else {
-        draft
-    };
-    if sections.is_empty() {
-        return Err(ApiError::bad_request("NOTHING_TO_PUBLISH", "没有可发布的页面配置"));
-    }
-    let new_version = publish_page_impl(&state, &user.user_id, &slug, sections).await?;
-    audit(&state.pool, Some(&user.user_id), "admin.page_published", Some("page"), Some(&slug), &ip, json!({"version": new_version})).await;
-    Ok(Json(json!({"ok": true, "version": new_version})))
-}
-
-#[derive(Deserialize)]
-pub struct RollbackBody {
-    pub version: i64,
-}
-
-async fn rollback_page(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Path(slug): Path<String>,
-    headers: axum::http::HeaderMap,
-    Json(body): Json<RollbackBody>,
-) -> ApiResult<Json<Value>> {
-    require_admin(&user)?;
-    let ip = client_ip(&headers);
-    let slug = validate_slug(&slug)?;
-    let row = sqlx::query("SELECT sections_json FROM page_config_history WHERE page_slug = ? AND version = ?")
-        .bind(&slug).bind(body.version).fetch_optional(&state.pool).await.map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| ApiError::not_found("历史版本不存在"))?;
-    let sections: Map<String, Value> = serde_json::from_str::<Value>(&row.get::<String, _>("sections_json"))
-        .ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
-    if sections.is_empty() {
-        return Err(ApiError::bad_request("EMPTY_HISTORY", "该历史版本没有可回滚的内容"));
-    }
-    let new_version = publish_page_impl(&state, &user.user_id, &slug, sections).await?;
-    audit(&state.pool, Some(&user.user_id), "admin.page_rolled_back", Some("page"), Some(&slug), &ip, json!({"to_version": body.version, "new_version": new_version})).await;
-    Ok(Json(json!({"ok": true, "version": new_version})))
+    audit(
+        &state.pool,
+        Some(&user.user_id),
+        "admin.page_saved",
+        Some("page"),
+        Some(&slug),
+        &ip,
+        json!({"sections": body.sections.keys().cloned().collect::<Vec<_>>()}),
+    )
+    .await;
+    Ok(Json(json!({"ok": true, "updated_at": ts})))
 }
 
 // ---------------------------------------------------------------------------

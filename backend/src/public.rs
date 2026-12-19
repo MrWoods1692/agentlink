@@ -99,7 +99,7 @@ pub async fn public_site_config(state: &AppState) -> Value {
         .await
         .ok()
         .flatten();
-    let page_version: Option<String> = sqlx::query_scalar("SELECT MAX(updated_at) FROM page_configs WHERE status = 'published'")
+    let page_version: Option<String> = sqlx::query_scalar("SELECT MAX(updated_at) FROM page_configs")
         .fetch_one(&state.pool)
         .await
         .ok()
@@ -123,18 +123,16 @@ async fn public_page(
     Path(slug): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let slug = crate::util::sanitize_text(&slug, 40);
-    let rows = sqlx::query("SELECT section_key, content_json, version, updated_at FROM page_configs WHERE page_slug = ? AND status = 'published'")
+    let rows = sqlx::query("SELECT section_key, content_json, updated_at FROM page_configs WHERE page_slug = ?")
         .bind(&slug)
         .fetch_all(&state.pool)
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
     let mut sections = serde_json::Map::new();
-    let mut version = 1i64;
     let mut updated_at: Option<String> = None;
     for r in rows {
         let key: String = r.get("section_key");
         let content: Value = serde_json::from_str(&r.get::<String, _>("content_json")).unwrap_or(Value::Null);
-        version = version.max(r.get::<i64, _>("version"));
         let ts: String = r.get("updated_at");
         if updated_at.as_ref().map(|x| &ts > x).unwrap_or(true) {
             updated_at = Some(ts);
@@ -143,7 +141,6 @@ async fn public_page(
     }
     Ok(Json(json!({
         "slug": slug,
-        "version": version,
         "updated_at": updated_at,
         "sections": Value::Object(sections),
     })))

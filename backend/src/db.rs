@@ -42,19 +42,58 @@ pub async fn init_db(path: &str) -> Result<SqlitePool, Box<dyn std::error::Error
     let _ = sqlx::raw_sql("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username);")
         .execute(&pool)
         .await;
+    migrate_page_configs_no_version(&pool).await?;
+    Ok(pool)
+}
+
+/// Legacy page CMS stored draft/published states and version snapshots. Keep only the
+/// live sections: rebuild the table without `version`/`status` and drop the history table.
+async fn migrate_page_configs_no_version(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
+    let legacy_columns: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('page_configs') WHERE name IN ('version', 'status')",
+    )
+    .fetch_one(pool)
+    .await?;
+    if legacy_columns == 0 {
+        sqlx::raw_sql("DROP TABLE IF EXISTS page_config_history;")
+            .execute(pool)
+            .await?;
+        return Ok(());
+    }
     sqlx::raw_sql(
-        "CREATE TABLE IF NOT EXISTS page_config_history (
+        "CREATE TABLE IF NOT EXISTS page_configs_new (
             id TEXT PRIMARY KEY,
             page_slug TEXT NOT NULL,
-            version INTEGER NOT NULL,
-            sections_json TEXT NOT NULL,
-            published_by TEXT,
-            published_at TEXT NOT NULL
+            section_key TEXT NOT NULL,
+            content_json TEXT NOT NULL,
+            updated_by TEXT,
+            updated_at TEXT NOT NULL,
+            UNIQUE(page_slug, section_key)
         );",
     )
-    .execute(&pool)
+    .execute(pool)
     .await?;
-    Ok(pool)
+    sqlx::raw_sql(
+        "DELETE FROM page_configs_new;
+         INSERT INTO page_configs_new (id, page_slug, section_key, content_json, updated_by, updated_at)
+         SELECT id, page_slug, section_key, content_json, updated_by, updated_at
+         FROM page_configs p
+         WHERE p.status = 'published'
+            OR (p.status = 'draft' AND NOT EXISTS (
+                SELECT 1 FROM page_configs q
+                WHERE q.page_slug = p.page_slug AND q.section_key = p.section_key AND q.status = 'published'
+            ));",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::raw_sql(
+        "DROP TABLE page_configs;
+         ALTER TABLE page_configs_new RENAME TO page_configs;
+         DROP TABLE IF EXISTS page_config_history;",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 async fn table_empty(pool: &SqlitePool, table: &str) -> bool {
@@ -526,14 +565,12 @@ fn default_pages() -> Vec<(&'static str, &'static str, Value)> {
 
 async fn seed_pages(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
     if !table_empty(pool, "page_configs").await {
-        repair_empty_page_history(pool).await?;
         return Ok(());
     }
-    let mut by_slug: std::collections::HashMap<String, serde_json::Map<String, Value>> = std::collections::HashMap::new();
     for (slug, section, content) in default_pages() {
         sqlx::query(
-            "INSERT INTO page_configs (id, page_slug, section_key, content_json, version, status, updated_by, updated_at)
-             VALUES (?, ?, ?, ?, 1, 'published', NULL, ?)",
+            "INSERT INTO page_configs (id, page_slug, section_key, content_json, updated_by, updated_at)
+             VALUES (?, ?, ?, ?, NULL, ?)",
         )
         .bind(new_id("pg"))
         .bind(slug)
@@ -542,77 +579,6 @@ async fn seed_pages(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>>
         .bind(now())
         .execute(pool)
         .await?;
-        by_slug
-            .entry(slug.to_string())
-            .or_default()
-            .insert(section.to_string(), content);
-    }
-    for (slug, sections) in by_slug {
-        let sections_json = Value::Object(sections).to_string();
-        sqlx::query(
-            "INSERT INTO page_config_history (id, page_slug, version, sections_json, published_by, published_at)
-             VALUES (?, ?, 1, ?, NULL, ?)",
-        )
-        .bind(new_id("pgh"))
-        .bind(&slug)
-        .bind(&sections_json)
-        .bind(now())
-        .execute(pool)
-        .await?;
-    }
-    Ok(())
-}
-
-/// Repair legacy seed rows whose page_config_history snapshot was empty, so rollback to v1 works.
-async fn repair_empty_page_history(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
-    let slugs: Vec<String> = sqlx::query_scalar("SELECT DISTINCT page_slug FROM page_configs WHERE status = 'published'")
-        .fetch_all(pool)
-        .await
-        .unwrap_or_default();
-    for slug in slugs {
-        let non_empty: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM page_config_history WHERE page_slug = ? AND sections_json <> '{}' AND sections_json <> ''",
-        )
-        .bind(&slug)
-        .fetch_one(pool)
-        .await
-        .unwrap_or(0);
-        if non_empty > 0 {
-            continue;
-        }
-        let rows = sqlx::query("SELECT section_key, content_json FROM page_configs WHERE page_slug = ? AND status = 'published'")
-            .bind(&slug)
-            .fetch_all(pool)
-            .await
-            .unwrap_or_default();
-        let mut sections = serde_json::Map::new();
-        for r in rows {
-            let key: String = r.get("section_key");
-            let content: Value = serde_json::from_str(&r.get::<String, _>("content_json")).unwrap_or(Value::Null);
-            sections.insert(key, content);
-        }
-        if sections.is_empty() {
-            continue;
-        }
-        let json = Value::Object(sections).to_string();
-        let updated = sqlx::query(
-            "UPDATE page_config_history SET sections_json = ? WHERE page_slug = ? AND version = 1",
-        )
-        .bind(&json)
-        .bind(&slug)
-        .execute(pool)
-        .await?;
-        if updated.rows_affected() == 0 {
-            sqlx::query(
-                "INSERT INTO page_config_history (id, page_slug, version, sections_json, published_by, published_at) VALUES (?, ?, 1, ?, NULL, ?)",
-            )
-            .bind(new_id("pgh"))
-            .bind(&slug)
-            .bind(&json)
-            .bind(now())
-            .execute(pool)
-            .await?;
-        }
     }
     Ok(())
 }

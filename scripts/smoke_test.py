@@ -306,18 +306,20 @@ def main():
     check("public settings hot updated", pub2.get("admin_contact_email") == "support@agentlink.dev", str(pub2.get("admin_contact_email")))
     admin.req("PUT", "/api/v1/admin/settings", {"admin_contact_email": original_admin_email, "site_tagline": original_tagline})
 
-    # CMS page publish & public page
+    # CMS page direct save & public page
     st, pg = admin.req("GET", "/api/v1/admin/pages")
-    home_sec = pg.get("pages", {}).get("home", {}).get("published", {})
+    home_page = pg.get("pages", {}).get("home", {})
+    original_sec = home_page.get("sections", {})
+    home_sec = {k: dict(v) if isinstance(v, dict) else v for k, v in original_sec.items()}
     home_sec["hero"] = dict(home_sec.get("hero", {}), badge="SMOKE-CMS-BADGE")
     st, sd = admin.req("PUT", "/api/v1/admin/pages/home", {"sections": home_sec})
-    check("cms save draft", st == 200, f"{st} {sd}")
-    st, pb = admin.req("POST", "/api/v1/admin/pages/home/publish")
-    check("cms publish", st == 200 and pb.get("version", 0) >= 2, f"{st} {pb}")
+    check("cms save", st == 200 and sd.get("updated_at"), f"{st} {sd}")
     st, pp = admin.req("GET", "/api/v1/public/pages/home")
     check("public page reflects cms", pp.get("sections", {}).get("hero", {}).get("badge") == "SMOKE-CMS-BADGE", str(pp.get("sections", {}).get("hero")))
-    st, rb = admin.req("POST", "/api/v1/admin/pages/home/rollback", {"version": 1})
-    check("cms rollback", st == 200, f"{st} {rb}")
+    check("cms has no version", "version" not in pp and "version" not in home_page, str(pp.get("version")))
+    if original_sec:
+        st, _ = admin.req("PUT", "/api/v1/admin/pages/home", {"sections": original_sec})
+        check("cms restore", st == 200, str(st))
 
     # user types create/delete
     st, ut = admin.req("POST", "/api/v1/admin/user-types", {"code": "smoke_type", "name": "冒烟类型", "api_rpm": 10, "max_exec_timeout_sec": 30, "allow_relay": False, "is_admin_unlimited": False})

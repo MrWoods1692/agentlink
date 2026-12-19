@@ -64,11 +64,9 @@ CREATE TABLE IF NOT EXISTS page_configs (
     page_slug TEXT NOT NULL,
     section_key TEXT NOT NULL,
     content_json TEXT NOT NULL,
-    version INTEGER NOT NULL DEFAULT 1,
-    status TEXT NOT NULL DEFAULT 'published',
     updated_by TEXT,
     updated_at TEXT NOT NULL,
-    UNIQUE(page_slug, section_key, status)
+    UNIQUE(page_slug, section_key)
 );
 
 CREATE TABLE IF NOT EXISTS announcements (
