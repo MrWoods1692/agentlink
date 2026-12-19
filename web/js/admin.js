@@ -15,7 +15,7 @@
     overview: ['管理后台概览', '全站用户、设备、中继网络与转发流量监控'],
     users: ['用户管理', '检索用户、查看详情、封禁 / 解封、踢下线与调整类型角色'],
     announcements: ['公告管理', '发布与管理全站公告，支持多端展示、定时上下线与 XSS 清洗'],
-    settings: ['站点配置', '全站文案、品牌、邮箱白名单、OAuth 与 SMTP/QQ 邮箱参数热生效'],
+    settings: ['站点配置', '管理站点信息、注册规则、第三方登录与邮件服务'],
     pages: ['页面 CMS', '官网各页面信息区块配置：可视化编辑，保存立即生效'],
     types: ['用户类型与策略', '动态维护用户类型、API 速率、Shell 超时与中继贡献权限（默认不限设备数）'],
     relays: ['中继节点管理', '审核与巡检官方 / 社区中继节点，支持停用与删除异常节点'],
@@ -27,7 +27,7 @@
     const t = TAB_TITLES[tab] || ['管理后台', ''];
     return `<div class="console-shell">
       <aside class="sidebar" id="console-sidebar">
-        <a class="brand" href="#/">${AL.brandMark()}<span>Admin</span></a>
+        <div class="sidebar-brand"><a class="brand" href="#/">${AL.brandMark()}<span>管理后台</span></a><button class="btn btn-icon btn-ghost sidebar-close" type="button" aria-label="收起导航">${AL.icon('x', 18)}</button></div>
         <div class="sidebar-nav">
           <div class="sidebar-label">管理后台</div>
           ${TABS.map(([id, label, icon]) => `<a class="side-link ${tab === id ? 'active' : ''}" href="#/admin/${id}">${AL.icon(icon, 17)}<span>${label}</span></a>`).join('')}
@@ -37,6 +37,7 @@
         </div>
         <div class="sidebar-foot">${me.role === 'superadmin' ? '超级管理员 · 无限制策略' : '管理员'} · ${AL.esc(me.nickname || '')}</div>
       </aside>
+      <button class="sidebar-overlay" type="button" aria-label="收起导航" hidden></button>
       <div class="console-main">
         <div class="console-topbar">
           <button class="btn btn-icon btn-ghost mobile-menu-btn" id="console-menu-btn" style="display:none">${AL.icon('menu', 18)}</button>
@@ -65,9 +66,7 @@
     }
     const t = TABS.some((x) => x[0] === tab) ? tab : 'overview';
     root.innerHTML = adminShell(t);
-    const sb = root.querySelector('#console-sidebar');
-    const mb = root.querySelector('#console-menu-btn');
-    if (mb) { mb.style.display = window.innerWidth <= 1024 ? 'inline-flex' : 'none'; mb.addEventListener('click', () => sb.classList.toggle('open')); }
+    AL.bindMobileSidebar(root);
     root.querySelectorAll('[data-theme-toggle]').forEach((b) => b.addEventListener('click', () => AL.theme.toggle()));
     const body = root.querySelector('#admin-body');
     try {
@@ -418,7 +417,7 @@
       'linux_x64', 'linux_arm64',
     ];
     const DL_LABELS = {
-      version: '版本号（如 v1.0.1）',
+      version: '版本号（如 v1.0.2）',
       windows_installer_x64: 'Windows 可视化安装器 · x64',
       windows_installer_arm64: 'Windows 可视化安装器 · arm64',
       windows_x64: 'Windows 便携版 EXE · x64（自更新使用）',
@@ -462,14 +461,15 @@
           <label class="switch"><input type="checkbox" id="set-captcha-enabled" ${g('captcha_enabled', 'value', true) ? 'checked' : ''}><span class="track"></span><span>启用滑块人机验证</span></label>
           <label class="switch"><input type="checkbox" id="set-email-verification-enabled" ${g('email_verification_enabled', 'value', true) ? 'checked' : ''}><span class="track"></span><span>邮箱验证码验证</span></label>
         </div>
+        <div class="form-grid-2 mb-16"><div class="field"><label>每日注册人数上限</label><input class="input" id="set-register-daily-limit" type="number" min="0" max="1000000" step="1" inputmode="numeric" value="${AL.esc(g('register_daily_limit', 'value', 0))}" aria-describedby="register-limit-hint"><div class="hint" id="register-limit-hint">按自然日（UTC）统计邮箱及第三方注册。设为 0 表示不限制。</div></div></div>
         <div class="alert alert-info" style="font-size:12px;margin-top:-4px">「邮箱验证码验证」为全局统一开关：关闭后，重置密码与绑定邮箱将不再要求邮箱验证码。关闭会降低账号安全性，请谨慎使用；「滑块人机验证」为独立开关，不受此项影响。</div>
         <div class="field"><label>知名邮箱域名白名单（每行或用逗号分隔）</label><textarea class="textarea" id="set-email-whitelist" rows="4">${AL.esc((g('email_whitelist', 'value', []) || []).join('\n'))}</textarea></div>
         <div class="cms-nested mt-16">
           <div class="cms-nested-title">下载配置（可视化）</div>
           <div class="muted mb-12" style="font-size:12px">所有下载地址按平台在此维护，保存后立即生效。留空的平台在官网显示「链接待配置」，留空的网盘线路不会展示。</div>
           <div class="form-grid-2">
-            ${dlField('version', 'v1.0.1')}
-            ${dlField('windows_installer_x64', 'https://.../AgentLink-Setup-1.0.1-x64.exe')}
+            ${dlField('version', 'v1.0.2')}
+            ${dlField('windows_installer_x64', 'https://.../AgentLink-Setup-1.0.2-x64.exe')}
             ${dlField('windows_installer_arm64', '可与 x64 安装器相同')}
             ${dlField('windows_x64', 'https://.../agentlink-x86_64-pc-windows-msvc.exe')}
             ${dlField('windows_arm64', 'https://...')}
@@ -496,7 +496,7 @@
           <div class="field"><label>发件人显示名称</label><input class="input" id="smtp-from-name" value="${AL.esc(smtp.from_name || 'AgentLink 系统通知')}" ${isSuper ? '' : 'disabled'}></div>
           <div class="field"><label>Reply-To 回复地址（可选）</label><input class="input mono" id="smtp-reply-to" value="${AL.esc(smtp.reply_to || '')}" ${isSuper ? '' : 'disabled'}></div>
         </div>
-        <div class="alert alert-info" style="font-size:12.5px">授权码与 Client Secret 由主密钥经 AES-256-GCM 加密存储，后台仅脱敏回显；用于注册/绑定邮箱验证码、重置密码验证码与重要平台通知。未启用 SMTP 时验证码将以开发模式直接返回给前端。</div>
+        <div class="alert alert-info" style="font-size:12.5px">授权码与 Client Secret 将加密存储，后台仅脱敏显示。邮件服务用于发送注册、邮箱绑定、密码重置验证码和平台通知。</div>
         ${isSuper ? `<div class="row gap-8 wrap mt-12"><button class="btn btn-primary btn-sm" id="save-smtp">保存 SMTP 配置</button><input class="input" id="smtp-test-to" placeholder="测试收件邮箱" style="max-width:230px"><button class="btn btn-sm" id="smtp-test-btn">发送测试邮件</button></div><div id="smtp-test-result" class="mt-12"></div>` : ''}
       </div>
       <p class="muted" style="font-size:12px">当前管理员联系邮箱：<span class="mono">${AL.esc(data.admin_contact_email || '')}</span> · 配置版本会写入 <span class="mono">config_version</span> 缓存热加载</p>`;
@@ -546,6 +546,7 @@
         register_enabled: body.querySelector('#set-register-enabled').checked,
         captcha_enabled: body.querySelector('#set-captcha-enabled').checked,
         email_verification_enabled: body.querySelector('#set-email-verification-enabled').checked,
+        register_daily_limit: Number(body.querySelector('#set-register-daily-limit').value || 0),
         email_whitelist: wl,
         download_links: dl,
       };

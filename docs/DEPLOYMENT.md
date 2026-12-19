@@ -29,8 +29,8 @@ Cloudflare 建议配置：
 ### 2.1 发布新版本 CLI
 
 ```bash
-git tag v1.0.1
-git push origin v1.0.1
+git tag v1.0.2
+git push origin v1.0.2
 ```
 
 GitHub Release 会生成以下资产（官网「下载」页与 `site_settings.download_links` 使用同一命名）：
@@ -79,6 +79,21 @@ journalctl -u agentlink-node -n 100 --no-follow
 nginx -t && systemctl reload nginx
 sqlite3 /opt/agentlink/data/agentlink.db ".tables"
 ```
+
+### ACL 接口排障
+
+`GET /api/v1/keys/{id}/acl` 与 `PUT` 接口由控制面直接处理，不依赖设备在线。未登录时应返回 JSON `401`，而不是 Nginx `502`。
+若所有 ACL 请求均返回 502，请依次检查：
+
+```bash
+systemctl status agentlink-server nginx --no-pager
+journalctl -u agentlink-server -n 100 --no-pager
+curl -i http://127.0.0.1:8080/api/v1/keys/example/acl
+nginx -t
+tail -n 100 /var/log/nginx/error.log
+```
+
+本机请求应得到 JSON `401`；若正常而公网为 502，检查 Nginx 的 `proxy_pass`、`proxy_http_version` 与 WebSocket Upgrade 配置，以及 Cloudflare 是否对 `/api/*` 开启了挑战。服务端内部错误会以 JSON `500` 返回通用提示，详细原因仅写入服务端日志。
 
 ## 4. 管理员账号
 

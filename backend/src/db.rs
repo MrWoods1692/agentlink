@@ -43,6 +43,8 @@ pub async fn init_db(path: &str) -> Result<SqlitePool, Box<dyn std::error::Error
         .execute(&pool)
         .await;
     migrate_page_configs_no_version(&pool).await?;
+    // Insert new defaults even when an existing installation already has settings.
+    set_setting(&pool, "register_daily_limit", &json!(0), false, true, None).await?;
     Ok(pool)
 }
 
@@ -111,6 +113,7 @@ pub async fn seed(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
     seed_user_types(pool).await?;
     seed_settings(pool).await?;
     migrate_download_links_installer(pool).await?;
+    migrate_download_links_v102(pool).await?;
     seed_pages(pool).await?;
     // One-time migration: remove rows written by the old demo-data seeder.
     // Runs after seed_settings so its marker does not suppress normal site defaults.
@@ -126,7 +129,7 @@ async fn migrate_download_links_installer(pool: &SqlitePool) -> Result<(), Box<d
     if get_setting_value(pool, "download_installer_migrated").await.is_some() {
         return Ok(());
     }
-    const SETUP_URL: &str = "https://github.com/MrWoods1692/agentlink/releases/latest/download/AgentLink-Setup-1.0.1-x64.exe";
+    const SETUP_URL: &str = "https://github.com/MrWoods1692/agentlink/releases/latest/download/AgentLink-Setup-1.0.2-x64.exe";
     if let Some(existing) = get_setting_value(pool, "download_links").await {
         if let Some(obj) = existing.as_object() {
             let mut next = obj.clone();
@@ -149,6 +152,33 @@ async fn migrate_download_links_installer(pool: &SqlitePool) -> Result<(), Box<d
     .execute(pool)
     .await?;
     set_setting(pool, "download_installer_migrated", &json!(true), false, false, None).await?;
+    Ok(())
+}
+
+/// Advance existing installations to v1.0.2: the new installer performs device binding
+/// inside the wizard. Only stale asset URLs are replaced; admin-configured mirrors stay.
+async fn migrate_download_links_v102(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
+    if get_setting_value(pool, "download_v102_migrated").await.is_some() {
+        return Ok(());
+    }
+    if let Some(existing) = get_setting_value(pool, "download_links").await {
+        if let Some(obj) = existing.as_object() {
+            let mut next = obj.clone();
+            for key in ["windows_installer_x64", "windows_installer_arm64"] {
+                if let Some(url) = next.get(key).and_then(|v| v.as_str()) {
+                    let updated = url.replace("AgentLink-Setup-1.0.1-x64.exe", "AgentLink-Setup-1.0.2-x64.exe");
+                    if updated != url {
+                        next.insert(key.to_string(), json!(updated));
+                    }
+                }
+            }
+            if next.get("version").and_then(|v| v.as_str()) == Some("v1.0.1") {
+                next.insert("version".into(), json!("v1.0.2"));
+            }
+            set_setting(pool, "download_links", &Value::Object(next), false, true, None).await?;
+        }
+    }
+    set_setting(pool, "download_v102_migrated", &json!(true), false, false, None).await?;
     Ok(())
 }
 
@@ -436,13 +466,13 @@ async fn seed_settings(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Erro
         ("download_links", json!({
             "windows_x64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-pc-windows-msvc.exe",
             "windows_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-pc-windows-msvc.exe",
-            "windows_installer_x64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/AgentLink-Setup-1.0.1-x64.exe",
-            "windows_installer_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/AgentLink-Setup-1.0.1-x64.exe",
+            "windows_installer_x64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/AgentLink-Setup-1.0.2-x64.exe",
+            "windows_installer_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/AgentLink-Setup-1.0.2-x64.exe",
             "macos_intel": "",
             "macos_arm64": "",
             "linux_x64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-unknown-linux-gnu",
             "linux_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-aarch64-unknown-linux-gnu",
-            "version": "v1.0.1",
+            "version": "v1.0.2",
             "mirrors": []
         })),
     ];

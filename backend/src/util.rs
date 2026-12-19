@@ -141,9 +141,15 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let message = if self.status.is_server_error() {
+            tracing::error!(error = %self.message, "request failed");
+            "服务暂时无法处理请求，请稍后重试".to_string()
+        } else {
+            self.message
+        };
         let mut body = serde_json::Map::new();
         body.insert("error".into(), Value::String(self.code));
-        body.insert("message".into(), Value::String(self.message));
+        body.insert("message".into(), Value::String(message));
         for (k, v) in self.extra {
             body.insert(k, v);
         }

@@ -136,6 +136,56 @@
     document.getElementById('modal-root').innerHTML = '';
   };
 
+  AL.bindMobileSidebar = function (root) {
+    const sidebar = root.querySelector('.sidebar');
+    const menuButton = root.querySelector('#console-menu-btn');
+    const closeButton = root.querySelector('.sidebar-close');
+    const overlay = root.querySelector('.sidebar-overlay');
+    if (!sidebar || !menuButton || !overlay) return;
+    const menuQuery = window.matchMedia('(max-width: 1024px)');
+    let touchStartX = null;
+    const setOpen = (open) => {
+      const expanded = Boolean(open && menuQuery.matches);
+      sidebar.classList.toggle('open', expanded);
+      overlay.hidden = !expanded;
+      sidebar.inert = menuQuery.matches && !expanded;
+      menuButton.setAttribute('aria-expanded', String(expanded));
+      menuButton.setAttribute('aria-label', expanded ? '收起导航' : '展开导航');
+      menuButton.innerHTML = AL.icon(expanded ? 'x' : 'menu', 19);
+      document.body.classList.toggle('sidebar-open', expanded);
+    };
+    menuButton.addEventListener('click', () => {
+      setOpen(!sidebar.classList.contains('open'));
+      if (sidebar.classList.contains('open') && closeButton) closeButton.focus();
+    });
+    overlay.addEventListener('click', () => { setOpen(false); menuButton.focus(); });
+    if (closeButton) closeButton.addEventListener('click', () => { setOpen(false); menuButton.focus(); });
+    sidebar.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => setOpen(false)));
+    root.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && sidebar.classList.contains('open')) {
+        setOpen(false);
+        menuButton.focus();
+      }
+    });
+    sidebar.addEventListener('touchstart', (event) => {
+      touchStartX = event.touches.length === 1 ? event.touches[0].clientX : null;
+    }, { passive: true });
+    sidebar.addEventListener('touchend', (event) => {
+      if (touchStartX !== null && event.changedTouches[0].clientX - touchStartX < -60) {
+        setOpen(false);
+        menuButton.focus();
+      }
+      touchStartX = null;
+    }, { passive: true });
+    const onViewportChange = () => setOpen(false);
+    menuQuery.addEventListener('change', onViewportChange);
+    if (AL.registerCleanup) AL.registerCleanup(() => {
+      document.body.classList.remove('sidebar-open');
+      menuQuery.removeEventListener('change', onViewportChange);
+    });
+    setOpen(false);
+  };
+
   AL.showBan = function (data) {
     data = data || {};
     const email = data.admin_email || (AL.state.site && AL.state.site.admin_contact_email) || '管理员邮箱未配置';
@@ -174,7 +224,11 @@
       data = await res.text().catch(() => '');
     }
     if (!res.ok) {
-      const err = new Error((data && data.message) || '请求失败 (' + res.status + ')');
+      const fallback = res.status === 502 || res.status === 503 || res.status === 504
+        ? '服务暂时无法连接，请稍后重试。若问题持续，请联系管理员检查服务状态。'
+        : res.status === 500 ? '服务暂时无法处理请求，请稍后重试' : '请求失败，请稍后重试';
+      const message = data && typeof data === 'object' && data.message ? data.message : fallback;
+      const err = new Error(message);
       err.status = res.status;
       err.code = data && data.error;
       err.data = data || {};

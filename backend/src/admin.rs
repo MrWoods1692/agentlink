@@ -743,7 +743,7 @@ async fn put_settings(
     require_admin(&user)?;
     let ip = client_ip(&headers);
     let sensitive = ["oauth_github", "oauth_linuxdo", "smtp"];
-    let public_keys = ["site_name", "site_tagline", "admin_contact_email", "seo_title", "seo_description", "seo_keywords", "brand_logo_url", "favicon_url", "register_enabled", "captcha_enabled", "email_verification_enabled", "email_whitelist", "download_links"];
+    let public_keys = ["site_name", "site_tagline", "admin_contact_email", "seo_title", "seo_description", "seo_keywords", "brand_logo_url", "favicon_url", "register_enabled", "register_daily_limit", "captcha_enabled", "email_verification_enabled", "email_whitelist", "download_links"];
     for (key, value) in body.iter() {
         if sensitive.contains(&key.as_str()) {
             require_superadmin(&user)?;
@@ -764,6 +764,12 @@ async fn put_settings(
                     return Err(ApiError::bad_request("INVALID_VALUE", format!("{} 必须为布尔值", key)));
                 }
                 set_setting(&state.pool, key, value, false, true, Some(&user.user_id)).await.map_err(|e| ApiError::internal(e.to_string()))?;
+            }
+            "register_daily_limit" => {
+                let limit = value.as_u64().filter(|n| *n <= 1_000_000).ok_or_else(|| {
+                    ApiError::bad_request("INVALID_VALUE", "每日注册人数上限必须为 0 至 1000000 的整数")
+                })?;
+                set_setting(&state.pool, key, &json!(limit), false, true, Some(&user.user_id)).await.map_err(|e| ApiError::internal(e.to_string()))?;
             }
             "email_whitelist" => {
                 let arr = value.as_array().ok_or_else(|| ApiError::bad_request("INVALID_VALUE", "email_whitelist 必须为数组"))?;

@@ -7,7 +7,7 @@
 #define MyAppURL "https://agentlink.mrcwoods.com"
 
 #ifndef AppVersion
-  #define AppVersion "1.0.1"
+  #define AppVersion "1.0.2"
 #endif
 #ifndef SourceExe
   #define SourceExe "..\target\x86_64-pc-windows-msvc\release\agentlink.exe"
@@ -42,7 +42,6 @@ Name: "chinese"; MessagesFile: "ChineseSimplified.isl"
 [Tasks]
 Name: "addtopath"; Description: "将 AgentLink 加入系统 PATH（推荐，重启终端后生效）"; GroupDescription: "安装选项:"
 Name: "desktopicon"; Description: "创建桌面快捷方式（打开本地管理面板）"; GroupDescription: "安装选项:"
-Name: "runsetup"; Description: "安装完成后运行初始化向导"; GroupDescription: "安装选项:"; Flags: unchecked
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "agentlink.exe"; Flags: ignoreversion
@@ -54,11 +53,49 @@ Name: "{group}\卸载 AgentLink CLI"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\AgentLink CLI"; Filename: "{app}\agentlink.exe"; Parameters: "panel --open"; IconFilename: "{app}\agentlink.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\agentlink.exe"; Parameters: "setup"; Description: "运行初始化向导，绑定 Device Key"; Flags: nowait postinstall skipifsilent; Tasks: runsetup
+; Device Key binding is handled by the custom wizard page below, not by a postinstall task.
 
 [Code]
 const
   EnvironmentKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+
+var
+  KeyPage: TInputQueryWizardPage;
+
+procedure InitializeWizard;
+begin
+  KeyPage := CreateInputQueryPage(wpSelectTasks,
+    '设备配置 · Device Key',
+    '在安装窗口中完成设备绑定',
+    '请先登录官网控制台生成 Device Key（格式 al_live_...），填入下方后安装器会自动完成绑定。' + #13#10 +
+    '留空则跳过绑定，安装后仍可运行 agentlink setup 手动配置。');
+  KeyPage.Add('控制面服务器地址:', False);
+  KeyPage.Add('Device Key:', False);
+  KeyPage.Values[0] := 'https://agentlink.mrcwoods.com';
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  S, K: string;
+begin
+  Result := True;
+  if CurPageID = KeyPage.ID then
+  begin
+    S := Trim(KeyPage.Values[0]);
+    K := Trim(KeyPage.Values[1]);
+    if (S = '') or (Pos('http://', Lowercase(S)) <> 1) and (Pos('https://', Lowercase(S)) <> 1) then
+    begin
+      MsgBox('请输入有效的控制面服务器地址（http:// 或 https:// 开头）。', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+    if (K <> '') and (Pos('al_live_', K) <> 1) then
+    begin
+      MsgBox('Device Key 格式不正确，应以 al_live_ 开头。', mbError, MB_OK);
+      Result := False;
+    end;
+  end;
+end;
 
 procedure EnvAddPath(Path: string);
 var
@@ -95,10 +132,34 @@ begin
   RegWriteStringValue(HKEY_LOCAL_MACHINE, EnvironmentKey, 'Path', NewPaths);
 end;
 
+procedure RunDeviceSetup;
+var
+  S, K, Exe, Params, Cmd, LogFile: string;
+  ResultCode: Integer;
+begin
+  S := Trim(KeyPage.Values[0]);
+  K := Trim(KeyPage.Values[1]);
+  if K = '' then
+  begin
+    MsgBox('安装完成。未填写 Device Key，已跳过设备绑定。' + #13#10 + '稍后可运行 agentlink setup 完成配置。', mbInformation, MB_OK);
+    Exit;
+  end;
+  Exe := ExpandConstant('{app}\agentlink.exe');
+  LogFile := ExpandConstant('{app}\setup.log');
+  Params := 'setup --server "' + S + '" --key "' + K + '" --yes --relay false';
+  Cmd := '/c ""' + Exe + '" ' + Params + ' > "' + LogFile + '" 2>&1"';
+  if Exec(ExpandConstant('{cmd}'), Cmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+    MsgBox('安装完成，Device Key 已配置，设备绑定成功。' + #13#10 + '运行 agentlink status 查看状态。', mbInformation, MB_OK)
+  else
+    MsgBox('安装完成，但设备绑定失败。' + #13#10 + '请查看日志: ' + LogFile + #13#10 + '确认 Key 有效且网络可达后，运行 agentlink setup 重试。', mbError, MB_OK);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('addtopath') then
     EnvAddPath(ExpandConstant('{app}'));
+  if CurStep = ssDone then
+    RunDeviceSetup;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

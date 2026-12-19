@@ -26,8 +26,8 @@
   const TITLES = {
     overview: ['控制台总览', '设备在线状态、链路与中继贡献一眼掌握'],
     keys: ['设备与 Key', '每个 Key 严格 1:1 绑定一台设备；生成后可查看设备画像与实时负载'],
-    terminal: ['Web Terminal', '端到端加密交互式终端，经 WebSocket 网关直接转发至目标设备 PTY'],
-    acl: ['访问控制（ACL）', '配置允许哪些已部署客户端的调用端 Key 操作目标设备'],
+    terminal: ['Web 终端', '通过加密连接远程操作你的设备'],
+    acl: ['访问控制', '选择允许调用这台设备的其他设备'],
     relay: ['中继贡献', '查看你的中继节点、实时拥挤度与贡献值明细'],
     logs: ['本地日志', 'Shell / ACL / 中继 / 系统日志默认只存本地设备，按需经 E2EE 通道实时拉取'],
     skill: ['Agent Skill 与提示词模板', '一键复制给异地 AI Agent，让它通过官方接口或 CLI 调用远程 Shell'],
@@ -39,7 +39,7 @@
     const me = AL.state.me || {};
     const isAdmin = me.role === 'admin' || me.role === 'superadmin';
     return `<aside class="sidebar" id="console-sidebar">
-      <a class="brand" href="#/">${AL.brandMark()}<span>${AL.esc((AL.state.site && AL.state.site.site_name) || 'AgentLink')}</span></a>
+      <div class="sidebar-brand"><a class="brand" href="#/">${AL.brandMark()}<span>${AL.esc((AL.state.site && AL.state.site.site_name) || 'AgentLink')}</span></a><button class="btn btn-icon btn-ghost sidebar-close" type="button" aria-label="收起导航">${AL.icon('x', 18)}</button></div>
       <div class="sidebar-nav">
         <div class="sidebar-label">工作台</div>
         ${NAV.map(([id, label, icon]) => `<a class="side-link ${active === id ? 'active' : ''}" href="#/console/${id}">${AL.icon(icon, 17)}<span>${label}</span>${id === 'announcements' && AL.state.unread ? `<span class="sl-badge">${AL.state.unread}</span>` : ''}</a>`).join('')}
@@ -59,6 +59,7 @@
     const sub = extraSub || t[1];
     root.innerHTML = `<div class="console-shell">
       ${sidebar(active)}
+      <button class="sidebar-overlay" type="button" aria-label="收起导航" hidden></button>
       <div class="console-main">
         <div class="console-topbar">
           <button class="btn btn-icon btn-ghost mobile-menu-btn" id="console-menu-btn" style="display:none">${AL.icon('menu', 18)}</button>
@@ -79,12 +80,7 @@
         </div>
       </div>
     </div>`;
-    const sb = root.querySelector('#console-sidebar');
-    const menuBtn = root.querySelector('#console-menu-btn');
-    if (menuBtn) {
-      menuBtn.style.display = window.innerWidth <= 1024 ? 'inline-flex' : 'none';
-      menuBtn.addEventListener('click', () => sb.classList.toggle('open'));
-    }
+    AL.bindMobileSidebar(root);
     root.querySelectorAll('[data-theme-toggle]').forEach((b) => b.addEventListener('click', () => AL.theme.toggle()));
     root.querySelector('#cmd-k-btn').addEventListener('click', () => openCommandPalette(root));
     document.onkeydown = (e) => {
@@ -727,16 +723,16 @@
       keys.forEach((x) => { names[x.id] = `${x.remark || '未命名'} (${x.key_display})`; });
       box.innerHTML = `
         <div class="alert ${isList ? 'alert-warn' : 'alert-info'}" style="font-size:12.5px">
-          ${isList ? `${AL.icon('lock', 14)} <b>白名单严格模式已开启</b>：即使对方持有本机 Key，只要调用端 Key 不在允许列表中，或由未部署客户端的纯 HTTP Agent 直调官方接口，一律返回 <span class="mono">403 ACL_CLIENT_REQUIRED / ACL_KEY_DENIED</span>。` : `${AL.icon('globe', 14)} <b>默认模式（allow_all）</b>：允许全部来源调用。任何持有该设备 Key 的 Agent 均可通过官方 API 或已部署客户端调用。若担心 Key 泄露，建议开启白名单模式。`}
+          ${isList ? `${AL.icon('lock', 14)} <b>白名单已开启</b>：只有下方勾选的设备可以调用这台设备。其他来源的请求会被拒绝。` : `${AL.icon('globe', 14)} <b>允许所有来源</b>：持有这台设备 Key 的来源均可调用。仅与可信设备分享 Key，需要限制来源时可开启白名单。`}
         </div>
         <div class="form-row" style="grid-template-columns:1fr 1fr">
           <label class="card tight card-hover" style="cursor:pointer;border-color:${!isList ? 'var(--accent)' : 'var(--border)'}">
-            <div class="row gap-8 mb-8"><input type="radio" name="acl-mode" value="allow_all" ${!isList ? 'checked' : ''}><b>允许全部来源（allow_all）</b>${!isList ? '<span class="badge badge-cyan" style="margin-left:auto">当前</span>' : ''}</div>
-            <div class="muted" style="font-size:12.5px">不限制来源 Key。官方 API 与本地客户端均可调用，简单易用，适合 Key 仅在可信环境使用的场景。</div>
+            <div class="row gap-8 mb-8"><input type="radio" name="acl-mode" value="allow_all" ${!isList ? 'checked' : ''}><b>允许所有来源</b>${!isList ? '<span class="badge badge-cyan" style="margin-left:auto">当前</span>' : ''}</div>
+            <div class="muted" style="font-size:12.5px">不限制调用来源，适合仅与可信环境分享 Key 的场景。</div>
           </label>
           <label class="card tight card-hover" style="cursor:pointer;border-color:${isList ? 'var(--warn)' : 'var(--border)'}">
-            <div class="row gap-8 mb-8"><input type="radio" name="acl-mode" value="allow_list" ${isList ? 'checked' : ''}><b>仅允许白名单调用端（allow_list）</b>${isList ? '<span class="badge badge-amber" style="margin-left:auto">当前</span>' : ''}</div>
-            <div class="muted" style="font-size:12.5px">仅允许已部署客户端且持有调用端 Key 的电脑发起调用；调用请求必须携带 Ed25519 对时间戳与 nonce 的签名，目标端与控制面双重验签。</div>
+            <div class="row gap-8 mb-8"><input type="radio" name="acl-mode" value="allow_list" ${isList ? 'checked' : ''}><b>仅允许白名单设备</b>${isList ? '<span class="badge badge-amber" style="margin-left:auto">当前</span>' : ''}</div>
+            <div class="muted" style="font-size:12.5px">仅允许勾选且已接入 AgentLink 的设备调用，其他来源会被拒绝。</div>
           </label>
         </div>
         <div class="card tight mt-16" id="acl-candidates">
@@ -747,7 +743,7 @@
             ${c.is_online ? '<span class="badge badge-green"><span class="dot"></span>在线</span>' : '<span class="badge badge-gray">离线</span>'}
           </label>`).join('') : '<div class="muted" style="font-size:12.5px;padding:10px 0">当前账号下没有其他可选的调用端 Key。请先在「设备与 Key」中为调用端电脑生成并绑定 Key。</div>'}
         </div>
-        <div class="row gap-8 mt-16"><button class="btn btn-primary" id="acl-save-btn">${AL.icon('shield', 15)} 保存 ACL 策略</button><span class="muted" style="font-size:12px">保存后立即生效，并写入安全审计日志</span></div>`;
+        <div class="row gap-8 mt-16"><button class="btn btn-primary" id="acl-save-btn">${AL.icon('shield', 15)} 保存访问规则</button><span class="muted" style="font-size:12px">保存后立即生效</span></div>`;
       box.querySelector('#acl-save-btn').addEventListener('click', async () => {
         const mode = box.querySelector('input[name="acl-mode"]:checked').value;
         const allowed = Array.from(box.querySelectorAll('.acl-cand:checked')).map((x) => x.value);
@@ -1125,7 +1121,7 @@
       if (capOn && !bindCaptchaToken) { AL.toast('请先完成滑块人机验证', 'err'); return; }
       try {
         const res = await AL.api('/api/v1/account/emails/request', { method: 'POST', body: { email, captcha_token: bindCaptchaToken } });
-        bindMsg.innerHTML = `<div class="alert alert-success mt-12" style="font-size:12.5px">${AL.esc(res.message || '验证码已发送')}${res.dev_code ? `<br>开发模式验证码：<b class="mono" style="font-size:15px;letter-spacing:2px">${AL.esc(res.dev_code)}</b>` : ''}</div>`;
+        bindMsg.innerHTML = `<div class="alert alert-success mt-12" style="font-size:12.5px">${AL.esc(res.message || '验证码已发送')}${res.dev_code ? `<br>本次验证码：<b class="mono" style="font-size:15px;letter-spacing:2px">${AL.esc(res.dev_code)}</b>` : ''}</div>`;
         if (bindWidget) { bindCaptchaToken = ''; bindWidget.reset(); }
       } catch (e) { bindMsg.innerHTML = `<div class="alert alert-error mt-12" style="font-size:12.5px">${AL.esc(e.message)}</div>`; if (bindWidget) { bindCaptchaToken = ''; bindWidget.reset(); } }
     });

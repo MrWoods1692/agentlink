@@ -267,7 +267,7 @@
       try {
         const res = await AL.api('/api/v1/auth/reset/send', { method: 'POST', body: { email, captcha_token: captchaToken } });
         root.querySelector('#reset-step2').classList.remove('hidden');
-        alertEl.innerHTML = `<div class="alert alert-success">${AL.esc(res.message)}${res.dev_code ? `<br>开发模式验证码：<b class="mono" style="font-size:16px;letter-spacing:2px">${AL.esc(res.dev_code)}</b>` : ''}</div>`;
+        alertEl.innerHTML = `<div class="alert alert-success">${AL.esc(res.message)}${res.dev_code ? `<br>本次验证码：<b class="mono" style="font-size:16px;letter-spacing:2px">${AL.esc(res.dev_code)}</b>` : ''}</div>`;
         btn.disabled = false;
         btn.textContent = '重新发送（60 秒冷却）';
         captchaToken = '';

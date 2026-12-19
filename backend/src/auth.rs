@@ -449,6 +449,26 @@ async fn captcha_enabled(pool: &SqlitePool) -> bool {
     matches!(get_setting_value(pool, "captcha_enabled").await, Some(Value::Bool(true)))
 }
 
+async fn check_daily_registration_limit(pool: &SqlitePool) -> ApiResult<()> {
+    let limit = get_setting_value(pool, "register_daily_limit")
+        .await
+        .and_then(|value| value.as_u64())
+        .unwrap_or(0);
+    if limit == 0 {
+        return Ok(());
+    }
+    let today = Utc::now().date_naive().to_string();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE substr(created_at, 1, 10) = ?")
+        .bind(today)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    if count >= limit as i64 {
+        return Err(ApiError::too_many("DAILY_REGISTRATION_LIMIT", "今日注册人数已达上限，请明天再试"));
+    }
+    Ok(())
+}
+
 pub async fn register(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -458,6 +478,7 @@ pub async fn register(
     if !matches!(get_setting_value(&state.pool, "register_enabled").await, Some(Value::Bool(true))) {
         return Err(ApiError::forbidden("REGISTER_DISABLED", "当前站点已关闭注册"));
     }
+    check_daily_registration_limit(&state.pool).await?;
     if captcha_enabled(&state.pool).await {
         consume_captcha_token(&state.pool, &body.captcha_token, "register", &ip).await?;
     }
@@ -491,6 +512,13 @@ pub async fn register(
     let ts = now();
     let password_hash = crate::db::hash_password(&body.password);
     let mut tx = state.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
+    // Serialise new-account transactions so concurrent registrations cannot exceed the quota.
+    // A write acquires SQLite's reserved lock before the quota is re-checked.
+    sqlx::query("UPDATE site_settings SET updated_at = updated_at WHERE key = 'register_daily_limit'")
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    check_daily_registration_limit(&state.pool).await?;
     sqlx::query(
         "INSERT INTO users (id, primary_email, password_hash, nickname, bio, role, user_type_id, status, created_at)
          VALUES (?, ?, ?, ?, '', 'user', ?, 'active', ?)",
@@ -1069,6 +1097,10 @@ async fn oauth_callback_inner(
             let id: String = u.get("id");
             id
         } else {
+            if !matches!(get_setting_value(&state.pool, "register_enabled").await, Some(Value::Bool(true))) {
+                return Err(ApiError::forbidden("REGISTER_DISABLED", "当前站点已关闭注册"));
+            }
+            check_daily_registration_limit(&state.pool).await?;
             let email = provider_email.clone().unwrap_or_else(|| {
                 format!("{}_{}@oauth.agentlink.local", provider, provider_user_id)
             });
@@ -1098,6 +1130,11 @@ async fn oauth_callback_inner(
             };
             let ts = now();
             let mut tx = state.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
+            sqlx::query("UPDATE site_settings SET updated_at = updated_at WHERE key = 'register_daily_limit'")
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| ApiError::internal(e.to_string()))?;
+            check_daily_registration_limit(&state.pool).await?;
             sqlx::query(
                 "INSERT INTO users (id, primary_email, password_hash, nickname, bio, avatar_url, role, user_type_id, status, created_at)
                  VALUES (?, ?, ?, ?, '', ?, 'user', ?, 'active', ?)",
