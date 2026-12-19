@@ -1,0 +1,468 @@
+(function () {
+  const AL = (window.AL = window.AL || {});
+
+  AL.loadSite = async function (force) {
+    if (!force && AL.state.site) return AL.state.site;
+    const site = await AL.api('/api/v1/public/site-config');
+    AL.state.site = site;
+    document.title = site.seo_title || site.site_name || 'AgentLink';
+    const setMeta = (name, content) => {
+      if (!content) return;
+      let m = document.querySelector(`meta[name="${name}"]`);
+      if (!m) {
+        m = document.createElement('meta');
+        m.setAttribute('name', name);
+        document.head.appendChild(m);
+      }
+      m.setAttribute('content', content);
+    };
+    setMeta('description', site.seo_description || '');
+    setMeta('keywords', site.seo_keywords || '');
+    return site;
+  };
+
+  AL.loadPage = async function (slug, force) {
+    if (!force && AL.state.pageCache[slug]) return AL.state.pageCache[slug];
+    const data = await AL.api('/api/v1/public/pages/' + encodeURIComponent(slug));
+    AL.state.pageCache[slug] = data;
+    return data;
+  };
+
+  AL.refreshMe = async function () {
+    try {
+      const data = await AL.api('/api/v1/auth/me');
+      AL.state.me = data.user;
+      AL.state.csrf = data.csrf_token;
+      AL.state.unread = data.unread_important_announcements || 0;
+      AL.state.adminContact = data.admin_contact_email;
+      return data.user;
+    } catch (e) {
+      if (e.code === 'ACCOUNT_BANNED') {
+        AL.state.me = null;
+        return null;
+      }
+      AL.state.me = null;
+      return null;
+    }
+  };
+
+  AL.header = function (active) {
+    const site = AL.state.site || {};
+    const name = AL.esc(site.site_name || 'AgentLink');
+    const me = AL.state.me;
+    const links = [
+      ['', '首页'],
+      ['relay', '中继网络'],
+      ['download', '下载 CLI'],
+    ];
+    return `<header class="site-header"><div class="container header-inner">
+      <a class="brand" href="#/">${AL.brandMark()}<span>${name}</span></a>
+      <nav class="nav-links" id="nav-links">${links.map(([h, l]) => `<a href="#/${h}" class="${active === h ? 'active' : ''}">${l}</a>`).join('')}
+        <a href="#/legal/terms">文档</a>
+        <a href="#/relay" data-scroll="leaderboard">排行榜</a>
+      </nav>
+      <div class="header-actions">
+        <button class="btn btn-icon btn-ghost" data-theme-toggle title="切换主题">${AL.icon(AL.state.theme === 'dark' ? 'sparkles' : 'zap', 16)}</button>
+        ${me ? `<a class="btn btn-sm btn-primary" href="#/console">进入控制台</a>` : `<a class="btn btn-sm btn-ghost hide-sm" href="#/login">登录</a><a class="btn btn-sm btn-primary" href="#/register">免费开始</a>`}
+        <button class="btn btn-icon btn-ghost mobile-menu-btn" id="mobile-menu-btn">${AL.icon('menu', 18)}</button>
+      </div>
+    </div></header>`;
+  };
+
+  AL.footer = function (footerCfg) {
+    const site = AL.state.site || {};
+    const f = footerCfg || {};
+    const links = f.links || [
+      { label: '下载 CLI', href: '#/download' },
+      { label: '中继网络', href: '#/relay' },
+      { label: '用户协议', href: '#/legal/terms' },
+      { label: '隐私政策', href: '#/legal/privacy' },
+      { label: '使用规范', href: '#/legal/rules' },
+    ];
+    return `<footer class="site-footer"><div class="container footer-inner">
+      <div style="max-width:340px">
+        <div class="brand" style="margin-bottom:10px">${AL.brandMark()}<span>${AL.esc(site.site_name || 'AgentLink')}</span></div>
+        <p class="muted" style="font-size:12.5px;margin:0 0 8px">${AL.esc(f.description || site.site_tagline || '')}</p>
+        <p class="muted" style="font-size:12px;margin:0">联系管理员：<span class="mono">${AL.esc(site.admin_contact_email || 'admin@agentlink.dev')}</span></p>
+      </div>
+      <div class="footer-links">${links.map((l) => `<a href="${AL.esc(l.href)}">${AL.esc(l.label)}</a>`).join('')}</div>
+    </div><div class="container" style="margin-top:24px;padding-top:16px;border-top:1px solid var(--border);font-size:12px;color:var(--muted)">${AL.esc(f.copyright || '© 2026 AgentLink. All rights reserved.')} · v${AL.esc(site.app_version || '1.0.0')}</div></footer>`;
+  };
+
+  AL.bindCommon = function (root) {
+    root.querySelectorAll('[data-theme-toggle]').forEach((b) => b.addEventListener('click', () => AL.theme.toggle()));
+    const menu = root.querySelector('#mobile-menu-btn');
+    const nav = root.querySelector('#nav-links');
+    if (menu && nav) menu.addEventListener('click', () => nav.classList.toggle('open'));
+    root.querySelectorAll('[data-copy]').forEach((b) =>
+      b.addEventListener('click', () => AL.copy(b.dataset.copy, b.dataset.copyMsg || '已复制'))
+    );
+    root.querySelectorAll('.faq-q').forEach((b) =>
+      b.addEventListener('click', () => b.closest('.faq-item').classList.toggle('open'))
+    );
+  };
+
+  AL.clearTimers = function () {
+    (AL._timers || []).forEach((t) => clearInterval(t));
+    AL._timers = [];
+  };
+  AL.addTimer = function (t) {
+    AL._timers = AL._timers || [];
+    AL._timers.push(t);
+  };
+
+  AL.routeSvg = function () {
+    const lanes = [
+      { y: 34, color: '#38BDF8', label: 'LAN' },
+      { y: 74, color: '#22D3EE', label: 'P2P' },
+      { y: 114, color: '#6366F1', label: 'PUBLIC' },
+      { y: 154, color: '#F59E0B', label: 'RELAY' },
+    ];
+    return `<svg class="route-svg" viewBox="0 0 520 200" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <radialGradient id="nd" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#22D3EE" stop-opacity=".55"/><stop offset="100%" stop-color="#22D3EE" stop-opacity="0"/></radialGradient>
+        <linearGradient id="ln" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#22D3EE"/><stop offset="1" stop-color="#6366F1"/></linearGradient>
+      </defs>
+      <circle cx="60" cy="100" r="46" fill="url(#nd)"/>
+      <circle cx="460" cy="100" r="46" fill="url(#nd)"/>
+      <rect x="34" y="76" width="52" height="48" rx="12" fill="var(--panel-2)" stroke="rgba(34,211,238,.55)" stroke-width="1.4"/>
+      <text x="60" y="96" text-anchor="middle" font-size="9.5" fill="#67E8F9" font-family="monospace">AGENT</text>
+      <text x="60" y="110" text-anchor="middle" font-size="8" fill="#94A3B8" font-family="monospace">caller</text>
+      <rect x="434" y="76" width="52" height="48" rx="12" fill="var(--panel-2)" stroke="rgba(99,102,241,.65)" stroke-width="1.4"/>
+      <text x="460" y="96" text-anchor="middle" font-size="9.5" fill="#A5B4FC" font-family="monospace">HOST</text>
+      <text x="460" y="110" text-anchor="middle" font-size="8" fill="#94A3B8" font-family="monospace">shell</text>
+      ${lanes
+        .map(
+          (l, i) => `<g class="lane" data-lane="${i}">
+            <path d="M86 100 C 150 ${100 + (l.y - 100) * 1.1}, 200 ${l.y}, 260 ${l.y} S 370 ${100 + (l.y - 100) * 1.1}, 434 100" fill="none" stroke="${l.color}" stroke-width="1.5" opacity=".35"/>
+            <path class="lane-flow flow-dash" d="M86 100 C 150 ${100 + (l.y - 100) * 1.1}, 200 ${l.y}, 260 ${l.y} S 370 ${100 + (l.y - 100) * 1.1}, 434 100" fill="none" stroke="${l.color}" stroke-width="2" stroke-linecap="round"/>
+            <text x="260" y="${l.y - 5}" text-anchor="middle" font-size="8.5" fill="${l.color}" font-family="monospace" opacity=".9">${l.label}</text>
+          </g>`
+        )
+        .join('')}
+      <circle cx="260" cy="100" r="4" fill="#22D3EE"><animate attributeName="r" values="3;6;3" dur="1.6s" repeatCount="indefinite"/></circle>
+      <circle cx="260" cy="100" r="10" fill="none" stroke="#22D3EE" stroke-width="1" opacity=".35"/>
+    </svg>`;
+  };
+
+  AL.startHeroAnimation = function (root) {
+    const pills = root.querySelectorAll('.route-pill');
+    const lanes = root.querySelectorAll('.lane');
+    const term = root.querySelector('#hero-terminal');
+    const lines = [
+      '<span class="tl-dim">$</span> <span class="tl-cmd">agentlink exec --target al_live_•••• --cmd "uname -a"</span>',
+      '<span class="tl-dim">→</span> 探测链路: LAN 不可达 · P2P 失败 → 公网直连 → <span class="tl-ok">中继转发 (上海 · 23ms)</span>',
+      '<span class="tl-ok">✓</span> Linux build-node 6.8.0 x86_64 · exit_code=0 · 142ms',
+    ];
+    let li = 0;
+    if (term) {
+      term.innerHTML = '<span class="tl-dim">$</span> <span class="cursor-blink"></span>';
+      const t = setInterval(() => {
+        li = (li + 1) % (lines.length + 2);
+        term.innerHTML = lines.slice(0, li).map((l) => `<div>${l}</div>`).join('') + (li < lines.length ? '<span class="cursor-blink"></span>' : '');
+      }, 1500);
+      AL.addTimer(t);
+    }
+    if (pills.length) {
+      let idx = 0;
+      const setActive = () => {
+        pills.forEach((p, i) => p.classList.toggle('active', i === idx));
+        lanes.forEach((l, i) => l.querySelectorAll('path').forEach((path) => path.setAttribute('opacity', i === idx ? '1' : '.22')));
+      };
+      setActive();
+      const t = setInterval(() => {
+        idx = (idx + 1) % pills.length;
+        setActive();
+      }, 2100);
+      AL.addTimer(t);
+    }
+  };
+
+  AL.renderHome = async function (root) {
+    let site, page, anns, stats;
+    try {
+      [site, page, anns, stats] = await Promise.all([
+        AL.loadSite(),
+        AL.loadPage('home'),
+        AL.api('/api/v1/public/announcements'),
+        AL.api('/api/v1/public/stats'),
+      ]);
+    } catch (e) {
+      root.innerHTML = `<div class="empty-state" style="margin:80px auto;max-width:520px"><h3>页面加载失败</h3><p>${AL.esc(e.message)}</p><button class="btn btn-primary" onclick="location.reload()">重新加载</button></div>`;
+      return;
+    }
+    const hero = page.sections.hero || {};
+    const bento = page.sections.bento || {};
+    const routing = page.sections.routing || {};
+    const pricing = page.sections.pricing || {};
+    const faq = page.sections.faq || {};
+    const footer = page.sections.footer || {};
+    const banner = (anns.announcements || []).find((a) => (a.placements || []).includes('banner'));
+    const accents = { cyan: '#22D3EE', indigo: '#6366F1', emerald: '#10B981', amber: '#F59E0B', sky: '#38BDF8', rose: '#FB7185' };
+    const iconMap = { rust: 'cpu', terminal: 'terminal', lock: 'lock', log: 'file', monitor: 'activity', globe: 'globe' };
+    const title = hero.title || '让 AI Agent 安全触达每一台电脑';
+    const parts = title.split('，');
+    const titleHtml = parts.length > 1 ? `${AL.esc(parts[0])}，<span class="grad">${AL.esc(parts.slice(1).join('，'))}</span>` : `<span class="grad">${AL.esc(title)}</span>`;
+    const statDefs = hero.stats || ['全站注册用户', '在线设备', '社区中继节点', '中继实时带宽'];
+    const statVals = [
+      AL.fmtNum(stats.total_users) + '<span class="unit">人</span>',
+      AL.fmtNum(stats.online_devices) + '<span class="unit">台</span>',
+      AL.fmtNum(stats.community_relays) + '<span class="unit">个</span>',
+      Number(stats.relay_bandwidth_mbps || 0).toFixed(1) + '<span class="unit">Mbps</span>',
+    ];
+
+    root.innerHTML = `
+      ${banner ? `<div class="ann-banner"><span class="ann-tag">公告</span><a href="#/console/announcements" style="color:inherit">${AL.esc(banner.title)}</a><button class="ann-close" onclick="this.parentElement.remove()">×</button></div>` : ''}
+      ${AL.header('')}
+      <main class="landing">
+        <section class="hero"><div class="container hero-grid">
+          <div style="position:relative;z-index:1">
+            <div class="hero-badge"><span class="pulse-dot"></span>${AL.esc(hero.badge || 'v1.0 · 全部功能免费 · 不限设备数量')}</div>
+            <h1>${titleHtml}</h1>
+            <p class="lead">${AL.esc(hero.subtitle || '')}</p>
+            <div class="hero-cta">
+              <a class="btn btn-primary btn-lg" href="#/register">${AL.esc(hero.primary_cta || '开始免费使用')} ${AL.icon('zap', 16)}</a>
+              <a class="btn btn-lg" href="#/download">${AL.icon('download', 16)} ${AL.esc(hero.secondary_cta || '下载 Rust CLI')}</a>
+            </div>
+            <div class="stat-strip">
+              ${statDefs.map((l, i) => `<div class="stat-cell"><div class="val">${statVals[i] || '—'}</div><div class="lbl">${AL.esc(l)}</div></div>`).join('')}
+            </div>
+          </div>
+          <div class="hero-visual">
+            <div class="visual-card">
+              <div class="visual-head"><span class="mono">agentlink · route probe</span><span class="win-dots"><i></i><i></i><i></i></span></div>
+              <div class="route-demo">${AL.routeSvg()}</div>
+              <div class="route-legend">
+                ${(routing.steps || []).map((s) => `<div class="route-pill" style="--pill-c:${s.color}"><span class="pl-name" style="color:${s.color}">${AL.esc(s.title)}</span><span class="pl-lat">${AL.esc(s.latency)}</span></div>`).join('')}
+              </div>
+              <div class="terminal-line" id="hero-terminal" style="min-height:92px"></div>
+            </div>
+          </div>
+        </div></section>
+
+        <section class="section" id="features"><div class="container">
+          <div class="section-head"><div class="eyebrow">CORE CAPABILITIES</div><h2>${AL.esc(bento.title || '')}</h2><p>${AL.esc(bento.subtitle || '')}</p></div>
+          <div class="bento">
+            ${(bento.items || []).map((it, i) => `<div class="bento-card ${i === 0 ? 'wide' : i === 1 ? 'third' : i === 2 ? 'third' : i === 3 ? 'wide' : 'half'}" style="--ac:${accents[it.accent] || '#22D3EE'}">
+              <div class="bento-icon">${AL.icon(iconMap[it.icon] || 'sparkles', 20)}</div>
+              <h3>${AL.esc(it.title)}</h3><p>${AL.esc(it.desc)}</p>
+              <span class="bento-tag">${['zero-config', 'full-shell', 'ed25519 + x25519', 'local-first', '2s live', 'e2ee relay'][i] || 'agentlink'}</span>
+            </div>`).join('')}
+          </div>
+        </div></section>
+
+        <section class="section section-alt" id="routing"><div class="container">
+          <div class="section-head"><div class="eyebrow">SMART ROUTING</div><h2>${AL.esc(routing.title || '')}</h2><p>${AL.esc(routing.subtitle || '')}</p></div>
+          <div class="routing-steps">
+            ${(routing.steps || []).map((s, i) => `<div class="routing-card" style="--rc:${s.color}" data-route-card="${i}">
+              <div class="step-no">PRIORITY 0${i + 1}</div><h3>${AL.esc(s.title)}</h3><p>${AL.esc(s.desc)}</p>
+              <div class="rc-lat">${AL.icon('clock', 12)} ${AL.esc(s.latency)}</div>
+            </div>`).join('')}
+          </div>
+        </div></section>
+
+        <section class="section" id="relay"><div class="container">
+          <div class="section-head"><div class="eyebrow">COMMUNITY RELAY NETWORK</div><h2>分布式中继网络 · 全球节点地图</h2><p>公网节点自愿贡献闲置带宽，中继零知识转发密文；贡献值排行榜实时激励。</p></div>
+          <div id="home-relay-map"></div>
+          <div style="display:grid;grid-template-columns:1.15fr .85fr;gap:20px;margin-top:20px" class="relay-bottom-grid">
+            <div class="card"><div class="section-title">贡献值排行榜</div><div id="home-leaderboard"></div></div>
+            <div class="card">
+              <div class="section-title">成为社区中继节点</div>
+              <div class="row gap-12 mb-16" style="align-items:flex-start"><div class="bento-icon" style="--ac:#6366F1;margin:0">${AL.icon('router', 20)}</div><div><div style="font-weight:600">把闲置公网带宽变成社区基础设施</div><div class="muted" style="font-size:12.5px">在本地面板或 CLI 中一键开启，随时可限速或关闭。</div></div></div>
+              <ol class="soft" style="font-size:13px;padding-left:18px;margin:0 0 16px;line-height:1.9">
+                <li>运行 <span class="mono">agentlink setup</span>，向导自动检测 NAT 与公网可达性</li>
+                <li>显式勾选同意贡献，可选自定义节点名称与带宽上限</li>
+                <li>节点出现在全球地图与排行榜，可随时 <span class="mono">agentlink relay disable</span></li>
+              </ol>
+              <div class="code-block mb-12"><span style="color:#67E8F9">$</span> agentlink relay enable<br><span style="color:#67E8F9">$</span> agentlink relay limit 10mbps</div>
+              <div class="row gap-8"><a class="btn btn-primary btn-sm" href="#/download">下载 CLI</a><a class="btn btn-sm" href="#/relay">查看中继网络</a></div>
+            </div>
+          </div>
+        </div></section>
+
+        <section class="section section-alt" id="pricing"><div class="container">
+          <div class="section-head"><div class="eyebrow">PRICING</div><h2>${AL.esc(pricing.title || '简单透明的定价')}</h2><p>${AL.esc(pricing.subtitle || '')}</p></div>
+          <div class="pricing-card">
+            <div class="pricing-top">
+              <div><div class="muted" style="font-size:12px;letter-spacing:.1em;text-transform:uppercase;margin-bottom:6px">AgentLink · 全功能版</div><div class="price-big">${AL.esc(pricing.price || '¥0')}</div></div>
+              <div class="price-note">${AL.esc(pricing.price_note || '全部功能免费 · 不限设备数量')}</div>
+            </div>
+            <ul class="feature-list">${(pricing.features || []).map((f) => `<li>${AL.icon('check', 15)}<span>${AL.esc(f)}</span></li>`).join('')}</ul>
+            <div class="row between wrap gap-12">
+              <div class="muted" style="font-size:12.5px">没有试用期、没有隐藏用量限制、无需绑定支付方式。</div>
+              <a class="btn btn-primary btn-lg" href="#/register">${AL.esc(pricing.cta || '立即免费开始')} ${AL.icon('zap', 16)}</a>
+            </div>
+          </div>
+          <div class="section-head" style="margin:56px auto 24px"><h2 style="font-size:26px">${AL.esc(faq.title || '常见问题')}</h2></div>
+          <div class="faq-list">${(faq.items || []).map((f) => `<div class="faq-item"><button class="faq-q"><span>${AL.esc(f.q)}</span><span class="plus">${AL.icon('plus', 16)}</span></button><div class="faq-a">${AL.esc(f.a)}</div></div>`).join('')}</div>
+        </div></section>
+      </main>
+      ${AL.footer(footer)}`;
+
+    AL.bindCommon(root);
+    AL.startHeroAnimation(root);
+
+    // Route cards cycling highlight
+    const routeCards = root.querySelectorAll('[data-route-card]');
+    if (routeCards.length) {
+      let i = 0;
+      const t = setInterval(() => {
+        routeCards.forEach((c, j) => c.classList.toggle('active', j === i));
+        i = (i + 1) % routeCards.length;
+      }, 1900);
+      AL.addTimer(t);
+    }
+    AL.renderRelayMap(root.querySelector('#home-relay-map'), { compact: true });
+    AL.renderLeaderboard(root.querySelector('#home-leaderboard'));
+    const rg = root.querySelector('.relay-bottom-grid');
+    if (rg && window.innerWidth <= 1024) rg.style.gridTemplateColumns = '1fr';
+  };
+
+  AL.renderRelayPage = async function (root) {
+    let page, anns;
+    try {
+      [page] = await Promise.all([AL.loadPage('relay')]);
+    } catch (e) {
+      root.innerHTML = `<div class="empty-state" style="margin:80px auto;max-width:520px"><p>${AL.esc(e.message)}</p></div>`;
+      return;
+    }
+    const intro = page.sections.intro || {};
+    root.innerHTML = `
+      ${AL.header('relay')}
+      <main>
+        <section class="hero" style="padding-bottom:24px"><div class="container" style="position:relative;z-index:1;max-width:900px;text-align:center">
+          <div class="hero-badge" style="margin:0 auto 18px"><span class="pulse-dot"></span>OPEN RELAY NETWORK · 零知识密文转发</div>
+          <h1 style="font-size:clamp(30px,4vw,44px)">${AL.esc(intro.title || '社区中继网络')}</h1>
+          <p class="lead" style="margin:0 auto 26px;max-width:680px">${AL.esc(intro.subtitle || '')}</p>
+          <div class="row" style="justify-content:center;gap:10px;flex-wrap:wrap">
+            <a class="btn btn-primary" href="#/download">${AL.icon('download', 15)} 下载 CLI 贡献节点</a>
+            <button class="btn" id="relay-refresh-btn">${AL.icon('refresh', 15)} 刷新地图数据</button>
+          </div>
+        </div></section>
+        <section class="section" style="padding-top:8px"><div class="container">
+          <div class="bento" style="grid-template-columns:repeat(4,1fr);margin-bottom:24px" id="relay-rules-grid">
+            ${(intro.rules || []).map((r, i) => `<div class="bento-card third" style="grid-column:span 3;min-height:0;--ac:${['#22D3EE', '#6366F1', '#10B981', '#F59E0B'][i % 4]}">
+              <div class="row gap-8 mb-8" style="color:var(--ac)">${AL.icon(['activity', 'globe', 'zap', 'shield'][i] || 'activity', 18)}<b>${AL.esc(r.title)}</b></div>
+              <p>${AL.esc(r.desc)}</p>
+            </div>`).join('')}
+          </div>
+          <div id="relay-page-map"></div>
+          <div style="display:grid;grid-template-columns:1.2fr .8fr;gap:20px;margin-top:20px" class="relay-bottom-grid">
+            <div class="card"><div id="relay-page-leaderboard"></div></div>
+            <div class="card">
+              <div class="section-title">节点运行要求</div>
+              <ul class="soft" style="font-size:13px;padding-left:18px;line-height:1.95;margin:0 0 16px">
+                <li>具备公网 IPv4/IPv6，或通过 NAT 端口转发 / DDNS 映射到本机中继端口</li>
+                <li>安装 AgentLink CLI 并在向导或本地面板中显式开启中继贡献</li>
+                <li>可设置贡献带宽上限（令牌桶精确限速），默认不限速</li>
+                <li>在线稳定性与所在地区稀缺度共同决定贡献值系数</li>
+                <li>禁止自刷流量，同一账号 Key 互传流量将被直接剔除</li>
+              </ul>
+              <div class="alert alert-info" style="font-size:12.5px">地图坐标基于 GeoIP 脱敏到城市级中心点，不会展示你的真实公网 IP 或精确地址。</div>
+              <a class="btn btn-primary btn-block" href="#/download">${AL.icon('download', 15)} 下载并开启中继贡献</a>
+            </div>
+          </div>
+        </div></section>
+      </main>
+      ${AL.footer()}`;
+    AL.bindCommon(root);
+    const mapCtl = await AL.renderRelayMap(root.querySelector('#relay-page-map'));
+    await AL.renderLeaderboard(root.querySelector('#relay-page-leaderboard'));
+    const btn = root.querySelector('#relay-refresh-btn');
+    if (btn) {
+      btn.addEventListener('click', async () => {
+        if (mapCtl) await mapCtl.refresh(true);
+        AL.toast('中继网络数据已刷新');
+      });
+    }
+    const rules = root.querySelector('#relay-rules-grid');
+    if (rules && window.innerWidth <= 1024) rules.style.gridTemplateColumns = '1fr 1fr';
+    const rg = root.querySelector('.relay-bottom-grid');
+    if (rg && window.innerWidth <= 1024) rg.style.gridTemplateColumns = '1fr';
+  };
+
+  AL.renderDownload = async function (root) {
+    let site, page;
+    try {
+      [site, page] = await Promise.all([AL.loadSite(), AL.loadPage('download')]);
+    } catch (e) {
+      root.innerHTML = `<div class="empty-state" style="margin:80px auto;max-width:520px"><p>${AL.esc(e.message)}</p></div>`;
+      return;
+    }
+    const d = page.sections.download || {};
+    const links = site.download_links || {};
+    const platforms = [
+      ['windows_x64', 'Windows x64', 'desktop', links.windows_x64],
+      ['windows_arm64', 'Windows arm64', 'desktop', links.windows_arm64],
+      ['macos_arm64', 'macOS Apple Silicon', 'laptop', links.macos_arm64],
+      ['macos_intel', 'macOS Intel', 'laptop', links.macos_intel],
+      ['linux_x64', 'Linux x86_64 (musl)', 'server', links.linux_x64],
+      ['linux_arm64', 'Linux aarch64 (musl)', 'server', links.linux_arm64],
+    ];
+    root.innerHTML = `
+      ${AL.header('download')}
+      <main>
+        <section class="hero" style="padding-bottom:36px"><div class="container" style="position:relative;z-index:1;max-width:880px;text-align:center">
+          <div class="hero-badge" style="margin:0 auto 16px"><span class="pulse-dot"></span>RUST · SINGLE BINARY · ${AL.esc(links.version || 'v1.0.0')}</div>
+          <h1 style="font-size:clamp(30px,4vw,44px)">${AL.esc(d.title || '下载 AgentLink CLI')}</h1>
+          <p class="lead" style="margin:0 auto;max-width:620px">${AL.esc(d.subtitle || '')}</p>
+        </div></section>
+        <section class="section" style="padding-top:0"><div class="container">
+          <div class="device-grid" style="grid-template-columns:repeat(3,1fr)">
+            ${platforms.map((p) => `<div class="device-card">
+              <div class="row gap-12 mb-12"><div class="bento-icon" style="--ac:#22D3EE;margin:0">${AL.icon(p[2], 20)}</div><div><div style="font-weight:600">${p[1]}</div><div class="muted" style="font-size:11.5px">单二进制 · 内置本地管理面板</div></div></div>
+              <a class="btn ${p[3] ? 'btn-primary' : ''} btn-block btn-sm" href="${AL.esc(p[3] || '#')}" ${p[3] ? 'target="_blank" rel="noopener"' : 'style="opacity:.5;pointer-events:none"'}>${AL.icon('download', 14)} ${p[3] ? '下载' : '链接待配置'}</a>
+            </div>`).join('')}
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:24px" class="dl-grid">
+            <div class="card">
+              <div class="section-title">安装与初始化</div>
+              <ol class="soft" style="font-size:13.5px;padding-left:18px;line-height:1.9;margin:0">${(d.steps || []).map((s) => `<li>${AL.esc(s)}</li>`).join('')}</ol>
+              <div class="alert alert-warn mt-16" style="font-size:12.5px">${AL.esc(d.sha256_note || '')}</div>
+            </div>
+            <div class="card">
+              <div class="section-title">常用命令</div>
+              <div style="display:flex;flex-direction:column;gap:8px">
+                ${(d.commands || []).map((c) => `<div><div class="muted" style="font-size:11.5px;margin-bottom:4px">${AL.esc(c.label)}</div><div class="code-block copyable" data-copy="${AL.esc(c.cmd)}" data-copy-msg="命令已复制" title="点击复制"><span style="color:#67E8F9">$</span> ${AL.esc(c.cmd)}</div></div>`).join('')}
+              </div>
+            </div>
+          </div>
+          <div class="card mt-20" style="background:linear-gradient(135deg, rgba(34,211,238,.08), rgba(99,102,241,.08));border-color:rgba(34,211,238,.25)">
+            <div class="row between wrap gap-12">
+              <div><div style="font-weight:600;margin-bottom:4px">本地管理面板已内嵌于 CLI</div><div class="muted" style="font-size:13px">默认监听 <span class="mono">127.0.0.1:19800</span> 并带访问令牌鉴权；运行 <span class="mono">agentlink panel --open</span> 即可打开可视化配置、日志、中继与诊断导出。</div></div>
+              <a class="btn" href="#/register">${AL.icon('key', 15)} 先生成 Device Key</a>
+            </div>
+          </div>
+        </div></section>
+      </main>
+      ${AL.footer()}`;
+    AL.bindCommon(root);
+    const dg = root.querySelector('.dl-grid');
+    if (dg && window.innerWidth <= 800) dg.style.gridTemplateColumns = '1fr';
+    const pg = root.querySelector('.device-grid');
+    if (pg && window.innerWidth <= 900) pg.style.gridTemplateColumns = '1fr 1fr';
+    if (pg && window.innerWidth <= 600) pg.style.gridTemplateColumns = '1fr';
+  };
+
+  AL.renderLegal = async function (root, slug) {
+    let page;
+    try {
+      page = await AL.loadPage('legal');
+    } catch (e) {
+      root.innerHTML = `<div class="empty-state" style="margin:80px auto;max-width:520px"><p>${AL.esc(e.message)}</p></div>`;
+      return;
+    }
+    const item = page.sections[slug] || { title: slug, body_md: '' };
+    root.innerHTML = `
+      ${AL.header('')}
+      <main><section class="section" style="padding-top:48px"><div class="container" style="max-width:820px">
+        <div class="card" style="padding:36px">
+          <div class="row between wrap mb-16"><h1 style="margin:0;font-size:26px;letter-spacing:-.02em">${AL.esc(item.title || slug)}</h1><span class="badge badge-gray">更新于 ${AL.esc(item.updated || '-')}</span></div>
+          <div class="row gap-8 mb-24"><a class="btn btn-sm ${slug === 'terms' ? 'btn-primary' : ''}" href="#/legal/terms">用户协议</a><a class="btn btn-sm ${slug === 'privacy' ? 'btn-primary' : ''}" href="#/legal/privacy">隐私政策</a><a class="btn btn-sm ${slug === 'rules' ? 'btn-primary' : ''}" href="#/legal/rules">使用规范</a></div>
+          <div class="md-body">${AL.md(item.body_md || '', { escape: true })}</div>
+        </div>
+      </div></section></main>
+      ${AL.footer()}`;
+    AL.bindCommon(root);
+  };
+})();

@@ -1,0 +1,183 @@
+mod autostart;
+mod commands;
+mod config;
+mod crypto;
+mod ctx;
+mod daemon;
+mod logs;
+mod panel;
+mod proc;
+
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(
+    name = "agentlink",
+    version,
+    about = "AgentLink CLI — 面向 AI Agent 的端到端加密远程控制客户端（Host / Agent / Relay / 本地管理面板）"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// 交互式可视化安装向导：绑定 Device Key、配置开机自启与中继贡献
+    Setup {
+        #[arg(long)]
+        server: Option<String>,
+        #[arg(long)]
+        key: Option<String>,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        relay: Option<bool>,
+        #[arg(long)]
+        limit: Option<String>,
+    },
+    /// 启动后台守护进程
+    Start,
+    /// 停止后台守护进程
+    Stop,
+    /// 重启后台守护进程
+    Restart,
+    /// 查看设备绑定、在线状态、链路、中继与最新公告
+    Status,
+    /// 前台运行守护进程（内部使用）
+    #[command(hide = true)]
+    Run,
+    /// 查看本地滚动日志（默认 system，可用 --type shell|acl|relay|system）
+    Logs {
+        #[arg(short, long)]
+        follow: bool,
+        #[arg(short = 'n', long, default_value_t = 100)]
+        lines: usize,
+        #[arg(long = "type")]
+        log_type: Option<String>,
+    },
+    /// 中继贡献管理：status / limit <rate> / enable / disable / name <node_name>
+    Relay {
+        #[command(subcommand)]
+        sub: Option<RelayCmd>,
+    },
+    /// 网络出口与代理配置：status / mode / test / public-endpoint
+    Net {
+        #[command(subcommand)]
+        sub: Option<NetCmd>,
+    },
+    /// 已部署客户端时发起受 ACL 保护的远程命令调用（自动 Ed25519 签名）
+    Exec {
+        #[arg(long)]
+        target: String,
+        #[arg(long)]
+        cmd: String,
+        #[arg(long)]
+        cwd: Option<String>,
+        #[arg(long)]
+        timeout: Option<i64>,
+    },
+    /// 启动并打开内置本地管理面板（默认 http://127.0.0.1:19800）
+    Panel {
+        #[arg(long)]
+        open: bool,
+        #[arg(long)]
+        port: Option<u16>,
+    },
+    /// 检查并下载新版本
+    Update,
+}
+
+#[derive(Subcommand)]
+enum RelayCmd {
+    Status,
+    Limit { rate: String },
+    Enable,
+    Disable,
+    Name { name: String },
+}
+
+#[derive(Subcommand)]
+enum NetCmd {
+    Status,
+    Mode {
+        mode: String,
+        #[arg(long)]
+        proxy: Option<String>,
+        #[arg(long)]
+        bind: Option<String>,
+    },
+    Test,
+    PublicEndpoint {
+        #[command(subcommand)]
+        sub: PublicEndpointCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum PublicEndpointCmd {
+    Set {
+        #[arg(long)]
+        host: String,
+        #[arg(long)]
+        external_port: u16,
+        #[arg(long)]
+        local_port: Option<u16>,
+        #[arg(long)]
+        proto: Option<String>,
+    },
+    Clear,
+    Verify,
+}
+
+#[tokio::main]
+async fn main() {
+    let cli = Cli::parse();
+    let result: Result<(), String> = match cli.command {
+        Commands::Setup { server, key, yes, relay, limit } => {
+            commands::cmd_setup(commands::SetupOpts { server, key, yes, relay, limit }).await
+        }
+        Commands::Start => commands::cmd_start(),
+        Commands::Stop => commands::cmd_stop(),
+        Commands::Restart => {
+            let _ = commands::cmd_stop();
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            commands::cmd_start()
+        }
+        Commands::Status => commands::cmd_status().await,
+        Commands::Run => commands::cmd_run().await,
+        Commands::Logs { follow, lines, log_type } => {
+            commands::cmd_logs(follow, lines, log_type);
+            Ok(())
+        }
+        Commands::Relay { sub } => match sub.unwrap_or(RelayCmd::Status) {
+            RelayCmd::Status => commands::cmd_relay_status().await,
+            RelayCmd::Limit { rate } => commands::cmd_relay_limit(&rate),
+            RelayCmd::Enable => commands::cmd_relay_toggle(true),
+            RelayCmd::Disable => commands::cmd_relay_toggle(false),
+            RelayCmd::Name { name } => commands::cmd_relay_name(&name),
+        },
+        Commands::Net { sub } => match sub.unwrap_or(NetCmd::Status) {
+            NetCmd::Status => {
+                commands::cmd_net_status();
+                Ok(())
+            }
+            NetCmd::Mode { mode, proxy, bind } => commands::cmd_net_mode(&mode, proxy, bind),
+            NetCmd::Test => commands::cmd_net_test().await,
+            NetCmd::PublicEndpoint { sub } => match sub {
+                PublicEndpointCmd::Set { host, external_port, local_port, proto } => {
+                    commands::cmd_public_endpoint("set", Some(host), Some(external_port), local_port, proto).await
+                }
+                PublicEndpointCmd::Clear => commands::cmd_public_endpoint("clear", None, None, None, None).await,
+                PublicEndpointCmd::Verify => commands::cmd_public_endpoint("verify", None, None, None, None).await,
+            },
+        },
+        Commands::Exec { target, cmd, cwd, timeout } => commands::cmd_exec(target, cmd, cwd, timeout).await,
+        Commands::Panel { open, port } => commands::cmd_panel(open, port),
+        Commands::Update => commands::cmd_update().await,
+    };
+    if let Err(e) = result {
+        eprintln!("错误: {}", e);
+        std::process::exit(1);
+    }
+}
