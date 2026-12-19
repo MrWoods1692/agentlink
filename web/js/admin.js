@@ -460,7 +460,9 @@
         <div class="row gap-24 wrap mb-16">
           <label class="switch"><input type="checkbox" id="set-register-enabled" ${g('register_enabled', 'value', true) ? 'checked' : ''}><span class="track"></span><span>开放注册</span></label>
           <label class="switch"><input type="checkbox" id="set-captcha-enabled" ${g('captcha_enabled', 'value', true) ? 'checked' : ''}><span class="track"></span><span>启用滑块人机验证</span></label>
+          <label class="switch"><input type="checkbox" id="set-email-verification-enabled" ${g('email_verification_enabled', 'value', true) ? 'checked' : ''}><span class="track"></span><span>邮箱验证码验证</span></label>
         </div>
+        <div class="alert alert-info" style="font-size:12px;margin-top:-4px">「邮箱验证码验证」为全局统一开关：关闭后，重置密码与绑定邮箱将不再要求邮箱验证码。关闭会降低账号安全性，请谨慎使用；「滑块人机验证」为独立开关，不受此项影响。</div>
         <div class="field"><label>知名邮箱域名白名单（每行或用逗号分隔）</label><textarea class="textarea" id="set-email-whitelist" rows="4">${AL.esc((g('email_whitelist', 'value', []) || []).join('\n'))}</textarea></div>
         <div class="cms-nested mt-16">
           <div class="cms-nested-title">下载配置（可视化）</div>
@@ -543,6 +545,7 @@
         favicon_url: body.querySelector('#set-favicon').value.trim(),
         register_enabled: body.querySelector('#set-register-enabled').checked,
         captcha_enabled: body.querySelector('#set-captcha-enabled').checked,
+        email_verification_enabled: body.querySelector('#set-email-verification-enabled').checked,
         email_whitelist: wl,
         download_links: dl,
       };

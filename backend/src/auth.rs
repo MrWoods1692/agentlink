@@ -15,8 +15,9 @@ use sqlx::{Row, SqlitePool};
 use crate::state::AppState;
 use crate::util::{
     admin_contact_email, audit, banned_body, check_email_whitelist, client_ip, consume_captcha_token,
-    email_whitelist, get_setting_value, issue_captcha_token, new_id, now, now_plus_secs, random_token,
-    sanitize_text, sha256_hex, validate_password, ApiError, ApiResult, SESSION_COOKIE,
+    email_verification_enabled, email_whitelist, get_setting_value, issue_captcha_token, new_id, now,
+    now_plus_secs, random_token, sanitize_text, sha256_hex, validate_password, ApiError, ApiResult,
+    SESSION_COOKIE,
 };
 
 pub struct AuthUser {
@@ -732,32 +733,39 @@ pub async fn reset_confirm(
 ) -> ApiResult<Json<Value>> {
     let ip = client_ip(&headers);
     let email = body.email.trim().to_ascii_lowercase();
-    let row = sqlx::query(
-        "SELECT id, code_hash, expires_at, attempts, used_at FROM verification_codes
-         WHERE email = ? AND purpose = 'reset_pwd' ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(&email)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(|e| ApiError::internal(e.to_string()))?
-    .ok_or_else(|| ApiError::bad_request("CODE_INVALID", "验证码不存在或已过期"))?;
-    let id: String = row.get("id");
-    let stored_hash: String = row.get("code_hash");
-    let expires_at: String = row.get("expires_at");
-    let attempts: i64 = row.get("attempts");
-    let used_at: Option<String> = row.get("used_at");
-    if used_at.is_some() || expires_at < now() || attempts >= 5 {
-        return Err(ApiError::bad_request("CODE_EXPIRED", "验证码已失效，请重新获取"));
+
+    // 邮箱验证码校验：仅当全局开关开启时要求。关闭则跳过，直接校验账号与密码强度。
+    let mut used_code_id: Option<String> = None;
+    if email_verification_enabled(&state.pool).await {
+        let row = sqlx::query(
+            "SELECT id, code_hash, expires_at, attempts, used_at FROM verification_codes
+             WHERE email = ? AND purpose = 'reset_pwd' ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(&email)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?
+        .ok_or_else(|| ApiError::bad_request("CODE_INVALID", "验证码不存在或已过期"))?;
+        let id: String = row.get("id");
+        let stored_hash: String = row.get("code_hash");
+        let expires_at: String = row.get("expires_at");
+        let attempts: i64 = row.get("attempts");
+        let used_at: Option<String> = row.get("used_at");
+        if used_at.is_some() || expires_at < now() || attempts >= 5 {
+            return Err(ApiError::bad_request("CODE_EXPIRED", "验证码已失效，请重新获取"));
+        }
+        let candidate = sha256_hex(&format!("reset_pwd:{}:{}", email, body.code.trim()));
+        if candidate != stored_hash {
+            sqlx::query("UPDATE verification_codes SET attempts = attempts + 1 WHERE id = ?")
+                .bind(&id)
+                .execute(&state.pool)
+                .await
+                .ok();
+            return Err(ApiError::bad_request("CODE_INVALID", "验证码错误"));
+        }
+        used_code_id = Some(id);
     }
-    let candidate = sha256_hex(&format!("reset_pwd:{}:{}", email, body.code.trim()));
-    if candidate != stored_hash {
-        sqlx::query("UPDATE verification_codes SET attempts = attempts + 1 WHERE id = ?")
-            .bind(&id)
-            .execute(&state.pool)
-            .await
-            .ok();
-        return Err(ApiError::bad_request("CODE_INVALID", "验证码错误"));
-    }
+
     validate_password(&body.new_password, &email).map_err(|m| ApiError::bad_request("WEAK_PASSWORD", m))?;
     let user_row = user_by_email(&state.pool, &email).await?;
     let Some(u) = user_row else {
@@ -772,19 +780,22 @@ pub async fn reset_confirm(
         .execute(&mut *tx)
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
-    sqlx::query("UPDATE verification_codes SET used_at = ? WHERE id = ?")
-        .bind(now())
-        .bind(&id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let code_verified = used_code_id.is_some();
+    if let Some(id) = used_code_id {
+        sqlx::query("UPDATE verification_codes SET used_at = ? WHERE id = ?")
+            .bind(now())
+            .bind(&id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+    }
     sqlx::query("DELETE FROM sessions WHERE user_id = ?")
         .bind(&user_id)
         .execute(&mut *tx)
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
     tx.commit().await.map_err(|e| ApiError::internal(e.to_string()))?;
-    audit(&state.pool, Some(&user_id), "auth.password_reset", Some("user"), Some(&user_id), &ip, json!({})).await;
+    audit(&state.pool, Some(&user_id), "auth.password_reset", Some("user"), Some(&user_id), &ip, json!({"code_verified": code_verified})).await;
     Ok(Json(json!({"ok": true, "message": "密码已重置，所有旧的登录会话已失效，请重新登录"})))
 }
 

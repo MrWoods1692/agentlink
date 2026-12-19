@@ -213,19 +213,20 @@
       root.innerHTML = `<div class="empty-state" style="margin:80px auto;max-width:520px"><p>${AL.esc(e.message)}</p></div>`;
       return;
     }
+    const emailVerifyOn = site.email_verification_enabled !== false;
     authShell(
       root,
       `<div class="auth-card wide">
         <h1>重置密码</h1>
-        <p class="sub">通过注册邮箱接收 6 位一次性验证码（10 分钟有效），验证通过后设置新密码。</p>
+        <p class="sub">${emailVerifyOn ? '通过注册邮箱接收 6 位一次性验证码（10 分钟有效），验证通过后设置新密码。' : '输入注册邮箱并设置新密码即可完成重置（当前站点已关闭邮箱验证码验证）。'}</p>
         <div id="reset-alert"></div>
         <div id="reset-step1">
           <div class="field"><label>注册邮箱</label><input class="input" id="reset-email" type="email" placeholder="you@gmail.com" required></div>
-          ${site.captcha_enabled !== false ? '<div id="reset-captcha"></div>' : ''}
-          <button class="btn btn-primary btn-block" id="reset-send" type="button">发送重置验证码</button>
+          ${emailVerifyOn && site.captcha_enabled !== false ? '<div id="reset-captcha"></div>' : ''}
+          <button class="btn btn-primary btn-block" id="reset-send" type="button">${emailVerifyOn ? '发送重置验证码' : '下一步'}</button>
         </div>
         <div id="reset-step2" class="hidden">
-          <div class="field"><label>邮箱验证码（6 位数字）</label><input class="input mono" id="reset-code" maxlength="6" placeholder="000000"></div>
+          ${emailVerifyOn ? '<div class="field"><label>邮箱验证码（6 位数字）</label><input class="input mono" id="reset-code" maxlength="6" placeholder="000000"></div>' : ''}
           <div class="field"><label>新密码</label><input class="input" id="reset-pw" type="password" placeholder="设置新的高强度密码" autocomplete="new-password"><div class="hint">需满足：10–64 位、至少 3 类字符、不与邮箱相同或包含邮箱前缀、非弱密码/序列</div></div>
           <div class="field"><label>确认新密码</label><input class="input" id="reset-pw2" type="password" placeholder="再次输入新密码" autocomplete="new-password"></div>
           <button class="btn btn-primary btn-block" id="reset-confirm" type="button">确认重置密码</button>
@@ -236,7 +237,7 @@
     const alertEl = root.querySelector('#reset-alert');
     let captchaToken = '';
     let widget = null;
-    if (site.captcha_enabled !== false) {
+    if (emailVerifyOn && site.captcha_enabled !== false && root.querySelector('#reset-captcha')) {
       widget = AL.mountCaptcha(root.querySelector('#reset-captcha'), 'reset_pwd', (tok) => {
         captchaToken = tok;
       });
@@ -250,8 +251,15 @@
         alertEl.innerHTML = '<div class="alert alert-error">请输入注册邮箱</div>';
         return;
       }
-      if (site.captcha_enabled !== false && !captchaToken) {
+      if (emailVerifyOn && site.captcha_enabled !== false && !captchaToken) {
         alertEl.innerHTML = '<div class="alert alert-warn">请先完成滑块人机验证</div>';
+        return;
+      }
+      // 关闭邮箱验证码时无需发送验证码，直接进入设置新密码步骤
+      if (!emailVerifyOn) {
+        root.querySelector('#reset-step1').classList.add('hidden');
+        root.querySelector('#reset-step2').classList.remove('hidden');
+        alertEl.innerHTML = '';
         return;
       }
       btn.disabled = true;
@@ -277,7 +285,7 @@
     root.querySelector('#reset-confirm').addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       const email = emailInput.value.trim();
-      const code = root.querySelector('#reset-code').value.trim();
+      const codeEl = root.querySelector('#reset-code');
       const new_password = root.querySelector('#reset-pw').value;
       const new_password2 = root.querySelector('#reset-pw2').value;
       alertEl.innerHTML = '';
@@ -285,10 +293,19 @@
         alertEl.innerHTML = '<div class="alert alert-error">两次输入的新密码不一致</div>';
         return;
       }
+      const payload = { email, new_password };
+      if (codeEl) {
+        const code = codeEl.value.trim();
+        if (!code) {
+          alertEl.innerHTML = '<div class="alert alert-error">请输入邮箱验证码</div>';
+          return;
+        }
+        payload.code = code;
+      }
       btn.disabled = true;
       btn.textContent = '重置中…';
       try {
-        const res = await AL.api('/api/v1/auth/reset/confirm', { method: 'POST', body: { email, code, new_password } });
+        const res = await AL.api('/api/v1/auth/reset/confirm', { method: 'POST', body: payload });
         alertEl.innerHTML = `<div class="alert alert-success">${AL.esc(res.message)} <a href="#/login" style="color:var(--cyan);text-decoration:underline">前往登录</a></div>`;
         root.querySelector('#reset-step2').classList.add('hidden');
         root.querySelector('#reset-step1').classList.add('hidden');

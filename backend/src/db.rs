@@ -431,6 +431,7 @@ async fn seed_settings(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Erro
         ("favicon_url", json!("")),
         ("register_enabled", json!(true)),
         ("captcha_enabled", json!(true)),
+        ("email_verification_enabled", json!(true)),
         ("email_whitelist", json!(DEFAULT_EMAIL_WHITELIST)),
         ("download_links", json!({
             "windows_x64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-pc-windows-msvc.exe",
