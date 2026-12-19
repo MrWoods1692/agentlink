@@ -207,4 +207,4 @@ python scripts/smoke_test.py
 
 ## License
 
-MIT © MrWoods1692
+GNU Affero General Public License v3.0 (AGPL-3.0) © MrWoods1692 — 详见 [`LICENSE`](./LICENSE)。
