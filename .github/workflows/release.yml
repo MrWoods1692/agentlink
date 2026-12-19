@@ -41,6 +41,35 @@ jobs:
       - name: Stage binary (Windows)
         if: runner.os == 'Windows'
         run: Copy-Item "target/${{ matrix.target }}/release/agentlink.exe" "${{ matrix.asset }}"
+      - name: Ensure Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+          $iscc = Join-Path $pf86 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup compiler not found' }
+      - name: Compile Windows graphical installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+          $iscc = Join-Path $pf86 'Inno Setup 6\ISCC.exe'
+          $sourceExe = Join-Path (Get-Location).Path 'target\${{ matrix.target }}\release\agentlink.exe'
+          if (-not (Test-Path $sourceExe)) { throw "CLI binary not found: $sourceExe" }
+          & $iscc "/DAppVersion=$version" "/DSourceExe=$sourceExe" "installer\agentlink.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed: $LASTEXITCODE" }
+          Get-ChildItem installer\dist\*.exe | Select-Object Name, Length
+      - name: Upload Windows installer
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentlink-windows-installer
+          path: installer/dist/*.exe
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}

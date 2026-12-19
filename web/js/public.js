@@ -386,13 +386,14 @@
     }
     const d = page.sections.download || {};
     const links = site.download_links || {};
+    const mirrors = Array.isArray(links.mirrors) ? links.mirrors.filter((m) => m && m.url) : [];
     const platforms = [
-      ['windows_x64', 'Windows x64', 'desktop', links.windows_x64],
-      ['windows_arm64', 'Windows arm64', 'desktop', links.windows_arm64],
-      ['macos_arm64', 'macOS Apple Silicon', 'laptop', links.macos_arm64],
-      ['macos_intel', 'macOS Intel', 'laptop', links.macos_intel],
-      ['linux_x64', 'Linux x86_64', 'server', links.linux_x64],
-      ['linux_arm64', 'Linux aarch64', 'server', links.linux_arm64],
+      ['windows_x64', 'Windows x64', 'desktop', links.windows_installer_x64 || links.windows_x64, links.windows_x64, '可视化安装向导'],
+      ['windows_arm64', 'Windows arm64', 'desktop', links.windows_installer_arm64 || links.windows_arm64, links.windows_arm64, '可视化安装向导'],
+      ['macos_arm64', 'macOS Apple Silicon', 'laptop', links.macos_arm64, '', '单二进制'],
+      ['macos_intel', 'macOS Intel', 'laptop', links.macos_intel, '', '单二进制'],
+      ['linux_x64', 'Linux x86_64', 'server', links.linux_x64, '', '单二进制'],
+      ['linux_arm64', 'Linux aarch64', 'server', links.linux_arm64, '', '单二进制'],
     ];
     root.innerHTML = `
       ${AL.header('download')}
@@ -405,10 +406,17 @@
         <section class="section" style="padding-top:0"><div class="container">
           <div class="device-grid" style="grid-template-columns:repeat(3,1fr)">
             ${platforms.map((p) => `<div class="device-card">
-              <div class="row gap-12 mb-12"><div class="bento-icon" style="margin:0">${AL.icon(p[2], 20)}</div><div><div style="font-weight:600">${p[1]}</div><div class="muted" style="font-size:11.5px">单二进制 · 内置本地管理面板</div></div></div>
-              <a class="btn ${p[3] ? 'btn-primary' : ''} btn-block btn-sm" href="${AL.esc(p[3] || '#')}" ${p[3] ? 'target="_blank" rel="noopener"' : 'style="opacity:.5;pointer-events:none"'}>${AL.icon('download', 14)} ${p[3] ? '下载' : '链接待配置'}</a>
+              <div class="row gap-12 mb-12"><div class="bento-icon" style="margin:0">${AL.icon(p[2], 20)}</div><div><div style="font-weight:600">${p[1]}</div><div class="muted" style="font-size:11.5px">${AL.esc(p[5] || '单二进制')} · 内置本地管理面板</div></div></div>
+              <a class="btn ${p[3] ? 'btn-primary' : ''} btn-block btn-sm" href="${AL.esc(p[3] || '#')}" ${p[3] ? 'target="_blank" rel="noopener"' : 'style="opacity:.5;pointer-events:none"'}>${AL.icon('download', 14)} ${p[3] ? (p[4] ? '下载安装器' : '下载') : '链接待配置'}</a>
+              ${p[4] ? `<a class="btn btn-ghost btn-block btn-sm mt-8" href="${AL.esc(p[4])}" target="_blank" rel="noopener" style="font-size:12px">便携版 EXE（自更新使用）</a>` : ''}
             </div>`).join('')}
           </div>
+          ${mirrors.length ? `<div class="card mt-20" id="mirror-links">
+            <div class="row between mb-12"><div class="section-title" style="margin:0">网盘 / 备用下载线路</div><span class="badge badge-gray">${mirrors.length} 条</span></div>
+            <div class="mirror-grid">
+              ${mirrors.map((m) => `<div class="mirror-item"><div><div style="font-weight:600">${AL.esc(m.label || '备用下载')}</div><div class="muted" style="font-size:12px">${AL.esc(m.note || '')}</div></div><a class="btn btn-sm" href="${AL.esc(m.url)}" target="_blank" rel="noopener">${AL.icon('download', 14)} 前往下载</a></div>`).join('')}
+            </div>
+          </div>` : ''}
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:24px" class="dl-grid">
             <div class="card">
               <div class="section-title">安装与初始化</div>

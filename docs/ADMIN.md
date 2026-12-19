@@ -180,7 +180,7 @@ AGENTLINK_ADMIN_PASSWORD='你的强密码'
 | 开放注册 | 关闭后注册接口返回 `403 REGISTER_DISABLED` |
 | 启用滑块人机验证 | 关闭后注册/登录/重置密码/绑定邮箱不再要求滑块（不建议在生产关闭） |
 | 知名邮箱白名单 | 每行或用逗号分隔域名，如 `gmail.com`、`qq.com`、`163.com`；注册与绑定新邮箱均校验，并内置临时邮箱黑名单 |
-| CLI 下载地址与版本 | JSON 对象，键：`version`、`windows_x64`、`windows_arm64`、`macos_intel`、`macos_arm64`、`linux_x64`、`linux_arm64`；用于官网下载页与 `agentlink update` 检查 |
+| CLI 下载地址与版本 | 后台提供可视化编辑：Windows 安装器地址 + 网盘/备用线路列表（线路含名称、链接、备注），高级视图仍可编辑完整 JSON。键包括 `version`、`windows_x64`（CLI 自更新使用的便携版）、`windows_arm64`、`windows_installer_x64`、`windows_installer_arm64`、`macos_intel`、`macos_arm64`、`linux_x64`、`linux_arm64`、`mirrors`（数组，留空则前台不展示网盘区块） |
 
 ### 6.2 OAuth 第三方登录（仅超级管理员可改）
 

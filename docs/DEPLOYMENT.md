@@ -37,7 +37,10 @@ GitHub Release 会生成以下资产（官网「下载」页与 `site_settings.d
 
 - `agentlink-x86_64-unknown-linux-gnu`
 - `agentlink-aarch64-unknown-linux-gnu`
-- `agentlink-x86_64-pc-windows-msvc.exe`
+- `agentlink-x86_64-pc-windows-msvc.exe`（便携版，`agentlink update` 自更新使用）
+- `AgentLink-Setup-<版本>-x64.exe`（Inno Setup 生成的 Windows 可视化安装器，官网 Windows 卡片默认下载此项）
+
+安装器由 `installer/agentlink.iss` 定义，CI 在 Windows runner 上用 Inno Setup 6 编译；安装时可选加入 PATH、创建桌面快捷方式、完成后运行初始化向导，卸载会自动移除 PATH 条目。
 
 macOS 版本可在本地 `cargo build --release -p agentlink-cli` 构建（暂未在 CI 中发布，因当前 GitHub 账号的 macOS runner 不可用）。
 

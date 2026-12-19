@@ -5,6 +5,7 @@
 .env
 *.log
 /web/download/
+/installer/dist/
 .DS_Store
 Thumbs.db
 .idea/

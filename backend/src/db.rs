@@ -5,7 +5,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 use std::str::FromStr;
 
-use crate::util::{new_id, now, set_setting, validate_password, DEFAULT_EMAIL_WHITELIST};
+use crate::util::{get_setting_value, new_id, now, set_setting, validate_password, DEFAULT_EMAIL_WHITELIST};
 
 pub fn hash_password(password: &str) -> String {
     let salt = SaltString::generate(&mut PwOsRng);
@@ -110,11 +110,45 @@ pub async fn seed(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
     // are fabricated; all of those must come from real registrations/heartbeats/admin actions.
     seed_user_types(pool).await?;
     seed_settings(pool).await?;
+    migrate_download_links_installer(pool).await?;
     seed_pages(pool).await?;
     // One-time migration: remove rows written by the old demo-data seeder.
     // Runs after seed_settings so its marker does not suppress normal site defaults.
     cleanup_legacy_demo_data(pool).await?;
     bootstrap_admin_from_env(pool).await?;
+    Ok(())
+}
+
+/// Add the Windows installer asset and an empty admin-managed mirror list to existing
+/// installations. Existing admin-configured links are preserved; only missing keys are
+/// added and the stale v1.0.0 version is advanced.
+async fn migrate_download_links_installer(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
+    if get_setting_value(pool, "download_installer_migrated").await.is_some() {
+        return Ok(());
+    }
+    const SETUP_URL: &str = "https://github.com/MrWoods1692/agentlink/releases/latest/download/AgentLink-Setup-1.0.1-x64.exe";
+    if let Some(existing) = get_setting_value(pool, "download_links").await {
+        if let Some(obj) = existing.as_object() {
+            let mut next = obj.clone();
+            next.entry("windows_installer_x64").or_insert_with(|| json!(SETUP_URL));
+            next.entry("windows_installer_arm64").or_insert_with(|| json!(SETUP_URL));
+            next.entry("mirrors").or_insert_with(|| json!([]));
+            if next.get("version").and_then(|v| v.as_str()) == Some("v1.0.0") {
+                next.insert("version".into(), json!("v1.0.1"));
+            }
+            set_setting(pool, "download_links", &Value::Object(next), false, true, None).await?;
+        }
+    }
+    // Keep existing CMS copy accurate: Windows now ships a graphical installer.
+    sqlx::query(
+        "UPDATE page_configs SET content_json = replace(content_json, ?, ?)
+         WHERE page_slug = 'download' AND section_key = 'download'",
+    )
+    .bind("下载并解压对应平台的 agentlink 可执行文件")
+    .bind("Windows 下载可视化安装器并跟随向导完成安装；其他平台下载对应二进制文件")
+    .execute(pool)
+    .await?;
+    set_setting(pool, "download_installer_migrated", &json!(true), false, false, None).await?;
     Ok(())
 }
 
@@ -401,11 +435,14 @@ async fn seed_settings(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Erro
         ("download_links", json!({
             "windows_x64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-pc-windows-msvc.exe",
             "windows_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-pc-windows-msvc.exe",
+            "windows_installer_x64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/AgentLink-Setup-1.0.1-x64.exe",
+            "windows_installer_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/AgentLink-Setup-1.0.1-x64.exe",
             "macos_intel": "",
             "macos_arm64": "",
             "linux_x64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-unknown-linux-gnu",
             "linux_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-aarch64-unknown-linux-gnu",
-            "version": "v1.0.0"
+            "version": "v1.0.1",
+            "mirrors": []
         })),
     ];
     for (k, v) in public_defaults {
@@ -522,7 +559,7 @@ fn default_pages() -> Vec<(&'static str, &'static str, Value)> {
             "subtitle": "单二进制跨平台客户端，内置本地可视化管理面板。",
             "steps": [
                 "从控制台生成 Device Key 并妥善保存（仅完整展示一次）",
-                "下载并解压对应平台的 agentlink 可执行文件",
+                "Windows 下载可视化安装器并跟随向导完成安装；其他平台下载对应二进制文件",
                 "运行 agentlink setup，按向导完成 Key 绑定与网络配置",
                 "运行 agentlink start 启动守护进程，浏览器访问本地面板 http://127.0.0.1:19800"
             ],

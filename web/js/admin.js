@@ -400,6 +400,18 @@
     const val = (k) => (s[k] && s[k].value) || {};
     const g = (k, f, d) => { const v = val(k); return v[f] == null ? d : v[f]; };
     const gh = val('oauth_github'), ld = val('oauth_linuxdo'), smtp = val('smtp');
+    const dlValue = val('download_links');
+    let mirrors = Array.isArray(dlValue.mirrors)
+      ? dlValue.mirrors.map((m) => ({ label: m.label || '', url: m.url || '', note: m.note || '' }))
+      : [];
+    const mirrorRowsHtml = () => mirrors.map((m, i) => `<div class="mirror-edit-row mb-8">
+      <div class="form-grid-3">
+        <div class="field"><label>线路名称</label><input class="input" data-mirror-field="label" data-mirror-index="${i}" value="${AL.esc(m.label || '')}" placeholder="如：百度网盘"></div>
+        <div class="field"><label>下载链接</label><input class="input mono" data-mirror-field="url" data-mirror-index="${i}" value="${AL.esc(m.url || '')}" placeholder="https://..."></div>
+        <div class="field"><label>备注（可选）</label><input class="input" data-mirror-field="note" data-mirror-index="${i}" value="${AL.esc(m.note || '')}" placeholder="提取码 / 版本说明"></div>
+      </div>
+      <button class="btn btn-sm btn-danger mt-8" data-mirror-del="${i}">${AL.icon('trash', 13)} 删除线路</button>
+    </div>`).join('');
     const oauthForm = (key, label, v) => `<div class="card mb-16">
       <div class="row between mb-12"><div class="section-title" style="margin:0">${label} 第三方登录参数</div><label class="switch"><input type="checkbox" id="${key}-enabled" ${v.enabled ? 'checked' : ''} ${isSuper ? '' : 'disabled'}><span class="track"></span><span>启用</span></label></div>
       ${isSuper ? '' : '<div class="alert alert-warn" style="font-size:12px">仅超级管理员可修改 OAuth 密钥与回调参数</div>'}
@@ -433,7 +445,13 @@
           <label class="switch"><input type="checkbox" id="set-captcha-enabled" ${g('captcha_enabled', 'value', true) ? 'checked' : ''}><span class="track"></span><span>启用滑块人机验证</span></label>
         </div>
         <div class="field"><label>知名邮箱域名白名单（每行或用逗号分隔）</label><textarea class="textarea" id="set-email-whitelist" rows="4">${AL.esc((g('email_whitelist', 'value', []) || []).join('\n'))}</textarea></div>
-        <div class="field"><label>CLI 下载地址与版本（JSON）</label><textarea class="textarea" id="set-download-links" rows="8">${AL.esc(JSON.stringify(g('download_links', 'value', {}), null, 2))}</textarea></div>
+        <div class="cms-nested mt-16">
+          <div class="cms-nested-title">下载线路（可视化配置）</div>
+          <div class="muted mb-12" style="font-size:12px">Windows 安装器与网盘线路在此维护；下方 JSON 是完整配置，手工修改后会自动同步到上方表单。留空的线路不会在前台展示。</div>
+          <div class="field"><label>Windows 可视化安装器地址（x64）</label><input class="input mono" id="set-installer-x64" value="${AL.esc(dlValue.windows_installer_x64 || '')}" placeholder="https://github.com/.../AgentLink-Setup-1.0.1-x64.exe"></div>
+          <div class="field"><label>网盘 / 备用下载线路</label><div class="cms-repeat" id="mirror-rows">${mirrorRowsHtml()}</div><button class="btn btn-sm mt-8" id="mirror-add">${AL.icon('plus', 13)} 添加线路</button></div>
+        </div>
+        <div class="field"><label>高级：下载地址完整 JSON</label><textarea class="textarea mono" id="set-download-links" rows="8">${AL.esc(JSON.stringify(g('download_links', 'value', {}), null, 2))}</textarea></div>
         <button class="btn btn-primary" id="save-global-settings">${AL.icon('check', 15)} 保存全站配置</button>
       </div>
       ${oauthForm('oauth-github', 'GitHub', gh)}
@@ -454,10 +472,46 @@
         ${isSuper ? `<div class="row gap-8 wrap mt-12"><button class="btn btn-primary btn-sm" id="save-smtp">保存 SMTP 配置</button><input class="input" id="smtp-test-to" placeholder="测试收件邮箱" style="max-width:230px"><button class="btn btn-sm" id="smtp-test-btn">发送测试邮件</button></div><div id="smtp-test-result" class="mt-12"></div>` : ''}
       </div>
       <p class="muted" style="font-size:12px">当前管理员联系邮箱：<span class="mono">${AL.esc(data.admin_contact_email || '')}</span> · 配置版本会写入 <span class="mono">config_version</span> 缓存热加载</p>`;
+    const syncMirrorFields = () => {
+      body.querySelectorAll('[data-mirror-field]').forEach((el) => {
+        const m = mirrors[Number(el.dataset.mirrorIndex)];
+        if (m) m[el.dataset.mirrorField] = el.value;
+      });
+    };
+    const refreshMirrors = () => {
+      body.querySelector('#mirror-rows').innerHTML = mirrorRowsHtml();
+      body.querySelectorAll('[data-mirror-del]').forEach((b) => b.addEventListener('click', () => {
+        syncMirrorFields();
+        mirrors.splice(Number(b.dataset.mirrorDel), 1);
+        refreshMirrors();
+      }));
+    };
+    refreshMirrors();
+    body.querySelector('#mirror-add').addEventListener('click', () => {
+      syncMirrorFields();
+      mirrors.push({ label: '', url: '', note: '' });
+      refreshMirrors();
+    });
+    body.querySelector('#set-download-links').addEventListener('input', (e) => {
+      try {
+        const obj = JSON.parse(e.target.value || '{}');
+        body.querySelector('#set-installer-x64').value = obj.windows_installer_x64 || '';
+        mirrors = Array.isArray(obj.mirrors) ? obj.mirrors.map((m) => ({ label: m.label || '', url: m.url || '', note: m.note || '' })) : [];
+        refreshMirrors();
+      } catch (_) { /* 忽略未写完的 JSON */ }
+    });
     body.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => AL.copy(b.dataset.copy, b.dataset.copyMsg)));
     body.querySelector('#save-global-settings').addEventListener('click', async () => {
       let dl;
       try { dl = JSON.parse(body.querySelector('#set-download-links').value || '{}'); } catch (e) { AL.toast('下载地址 JSON 格式无效', 'err'); return; }
+      syncMirrorFields();
+      if (mirrors.some((m) => m.url && m.url.trim() && !/^https?:\/\//i.test(m.url.trim()))) {
+        AL.toast('网盘链接必须以 http:// 或 https:// 开头', 'err'); return;
+      }
+      dl.windows_installer_x64 = body.querySelector('#set-installer-x64').value.trim();
+      dl.mirrors = mirrors
+        .filter((m) => m.url && m.url.trim())
+        .map((m) => ({ label: (m.label || '').trim(), url: m.url.trim(), note: (m.note || '').trim() }));
       const wl = body.querySelector('#set-email-whitelist').value.split(/[\n,，\s]+/).map((x) => x.trim()).filter(Boolean);
       const payload = {
         site_name: body.querySelector('#set-site-name').value.trim(),

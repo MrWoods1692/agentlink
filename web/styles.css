@@ -1226,6 +1226,17 @@ body, .card, .site-header, .console-topbar, .sidebar, .modal, .toast {
   .modal { border-radius: var(--radius-lg); }
   .console-content { padding: 18px 14px 48px; }
 }
+/* Download mirrors / alternative routes */
+.mirror-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
+.mirror-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-secondary); }
+.mirror-item .btn { flex: none; }
+.mirror-edit-row { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-secondary); }
+@media (max-width: 600px) {
+  .mirror-grid { grid-template-columns: 1fr; }
+  .mirror-item { align-items: flex-start; flex-direction: column; }
+  .mirror-item .btn { width: 100%; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
