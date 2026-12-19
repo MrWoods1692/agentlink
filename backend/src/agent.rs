@@ -22,6 +22,7 @@ pub fn agent_routes() -> Router<AppState> {
         .route("/api/v1/agent/exec", post(agent_exec))
         .route("/api/v1/agent/status", get(agent_status))
         .route("/api/v1/agent/pty", get(agent_pty_ws))
+        .route("/api/v1/agent/terminals", get(agent_terminals))
 }
 
 #[derive(Deserialize)]
@@ -394,6 +395,8 @@ pub struct PtyQuery {
     pub cols: Option<u16>,
     #[serde(default)]
     pub rows: Option<u16>,
+    #[serde(default)]
+    pub shell: Option<String>,
 }
 
 async fn agent_pty_ws(
@@ -500,7 +503,7 @@ async fn agent_pty_ws(
         let _ = conn;
         if ["lan", "p2p", "public", "relay"].contains(&r.as_str()) { r } else { "relay".to_string() }
     };
-    let (session_id, mut rx) = open_pty_session(&state, &device_id, &target.key_id, &user_id, cols, rows).await?;
+    let (session_id, mut rx) = open_pty_session(&state, &device_id, &target.key_id, &user_id, cols, rows, q.shell.clone()).await?;
     audit(&state.pool, Some(&user_id), "agent.pty_open", Some("key"), Some(&target.key_id), &ip, json!({"session_id": session_id, "route": route})).await;
 
     let state_clone = state.clone();
@@ -568,6 +571,107 @@ async fn agent_pty_ws(
             audit(&state_clone.pool, Some(&user_id), "agent.pty_close", Some("key"), Some(&target.key_id), &ip, json!({"session_id": session_id})).await;
         })
         .into_response())
+}
+
+async fn agent_terminals(
+    State(state): State<AppState>,
+    Query(q): Query<PtyQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let key_id: String = if let Some((token, _)) = crate::auth::extract_token(&headers) {
+        let user = session_user_from_token(&state, &token).await?;
+        let key_id = if let Some(kid) = &q.key_id {
+            kid.clone()
+        } else if let Some(plain) = &q.key {
+            let k = find_key_by_plain(&state.pool, plain)
+                .await
+                .map_err(|e| ApiError::internal(e.to_string()))?
+                .ok_or_else(|| ApiError::unauthorized("INVALID_KEY", "Key 不存在"))?;
+            if k.user_id != user.user_id {
+                return Err(ApiError::forbidden("FORBIDDEN", "无权访问他人设备"));
+            }
+            k.key_id
+        } else {
+            return Err(ApiError::bad_request("MISSING_KEY", "缺少 key_id 参数"));
+        };
+        let owned: Option<(String,)> = sqlx::query_as("SELECT id FROM device_keys WHERE id = ? AND user_id = ?")
+            .bind(&key_id)
+            .bind(&user.user_id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        if owned.is_none() {
+            return Err(ApiError::not_found("Key 不存在或无权访问"));
+        }
+        key_id
+    } else if let Some(plain) = header_str(&headers, "x-agent-key")
+        .map(|s| s.to_string())
+        .or_else(|| q.key.clone().filter(|s| !s.trim().is_empty()))
+    {
+        let target = find_key_by_plain(&state.pool, &plain)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .ok_or_else(|| ApiError::unauthorized("INVALID_KEY", "Key 不存在或已失效"))?;
+        check_user_banned(&state.pool, &target.user_id).await?;
+        if target.acl_mode == "allow_list" {
+            let caller_present =
+                header_str(&headers, "x-caller-key").is_some() || header_str(&headers, "x-caller-key-id").is_some();
+            if !caller_present {
+                return Err(ApiError::forbidden(
+                    "ACL_CLIENT_REQUIRED",
+                    "目标设备已开启白名单限制，禁止未部署客户端的 Agent 直调官方接口",
+                ));
+            }
+            let caller = verify_caller(&state, &headers).await?;
+            let allowed: Option<(String,)> = sqlx::query_as(
+                "SELECT id FROM key_acl_rules WHERE target_key_id = ? AND allowed_caller_key_id = ?",
+            )
+            .bind(&target.key_id)
+            .bind(&caller.key.key_id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+            if allowed.is_none() {
+                return Err(ApiError::forbidden("ACL_KEY_DENIED", "调用端 Key 不在目标设备允许的白名单列表中"));
+            }
+        }
+        target.key_id
+    } else {
+        return Err(ApiError::unauthorized("UNAUTHORIZED", "请先登录控制台或提供 X-Agent-Key"));
+    };
+
+    let device_row = sqlx::query("SELECT id FROM devices WHERE key_id = ?")
+        .bind(&key_id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?
+        .ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "DEVICE_OFFLINE", "目标设备尚未接入"))?;
+    let device_id: String = device_row.get("id");
+    let conn = {
+        let devices = state.hub.devices.lock().await;
+        devices.get(&device_id).cloned()
+    };
+    let Some(conn) = conn else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "DEVICE_OFFLINE",
+            "目标设备离线，无法检测可用终端",
+        ));
+    };
+    let res = device_request(
+        &state,
+        &conn,
+        json!({"type": "shells_req"}),
+        &new_id("term"),
+        Duration::from_secs(8),
+    )
+    .await?;
+    Ok(Json(json!({
+        "device_id": device_id,
+        "shells": res.get("shells").cloned().unwrap_or_else(|| json!([])),
+        "default": res.get("default").cloned().unwrap_or_else(|| json!("")),
+        "platform": res.get("platform").cloned().unwrap_or_else(|| json!("")),
+    })))
 }
 
 async fn session_user_from_token(state: &AppState, token: &str) -> ApiResult<AuthUser> {

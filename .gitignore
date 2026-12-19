@@ -4,6 +4,7 @@
 *.pyc
 .env
 *.log
+/web/download/
 .DS_Store
 Thumbs.db
 .idea/

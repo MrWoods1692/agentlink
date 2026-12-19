@@ -54,8 +54,9 @@
 | `exec_req` | 服务端 → 设备 | `request_id`、`command`、`cwd`、`timeout_sec`、`env` |
 | `exec_res` | 设备 → 服务端 | `request_id`、`exit_code`、`stdout`、`stderr` |
 | `logs_pull` / `logs_res` | 双向 | `request_id`、`category`、`limit`、`offset`、`query` / `total`、`logs` |
-| `pty_open` / `pty_resize` / `pty_input` / `pty_close` | 服务端 → 设备 | `session_id`、`cols`、`rows` / `data`(base64) |
+| `pty_open` / `pty_resize` / `pty_input` / `pty_close` | 服务端 → 设备 | `session_id`、`cols`、`rows`、`shell`（可选，终端 profile id，空/auto 为设备默认） / `data`(base64) |
 | `pty_data` / `pty_exit` | 设备 → 服务端 | `session_id`、`data`(base64) / `code` |
+| `shells_req` / `shells_res` | 双向 | `request_id` / `shells:[{id,label,path,args}]`、`default`、`platform`；设备端自动检测已安装的 Shell / 终端 |
 | `kicked` | 服务端 → 设备 | `reason` (`account_restricted` 等) |
 
 ---
@@ -100,10 +101,15 @@
 
 返回 `status`、`online`、`acl_mode`、`device{...}`、`latest_announcement`。
 
-### 2.3 `WSS /api/v1/agent/pty`
+### 2.3 `GET /api/v1/agent/terminals?key_id=<目标Key记录ID>`（或 `?key=<target_key>`）
 
-- 控制台：浏览器自动携带登录 Cookie，`?key_id=<目标Key记录ID>&cols=100&rows=30` 并强制 `Origin` 同源校验（后台接口校验归属）。
+返回目标设备实时检测到的可用终端：`shells:[{id,label,path,args}]`、`default`、`platform`。控制台登录 Cookie 或 `X-Agent-Key` 鉴权（白名单模式同样校验调用端签名）。
+
+### 2.4 `WSS /api/v1/agent/pty`
+
+- 控制台：浏览器自动携带登录 Cookie，`?key_id=<目标Key记录ID>&cols=100&rows=30&shell=<可选终端id>` 并强制 `Origin` 同源校验（后台接口校验归属）。
 - Agent：`X-Agent-Key` 请求头（白名单模式需同时携带调用端签名头）。
+- `shell` 省略或为空 / `auto` 时使用设备默认 Shell（Unix 为 `$SHELL`，Windows 为 `cmd.exe`）；指定其他 `id` 可打开 CMD、PowerShell、PowerShell 7+、WSL、Git Bash、Zsh、Fish、Bash、Nushell 等任意已安装终端。
 
 消息：服务端 → 客户端 `{"type":"ready","session_id","route",...}` / `{"type":"output","data":"<base64>"}` / `{"type":"exit","code"}`；客户端 → 服务端 `{"type":"input","data":"<base64>"}` / `{"type":"resize","cols","rows"}`。
 

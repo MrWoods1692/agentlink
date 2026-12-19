@@ -337,11 +337,24 @@ async fn handle_ws(
                         let sid = value.get("session_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
                         let cols = value.get("cols").and_then(|v| v.as_u64()).unwrap_or(100) as u16;
                         let rows = value.get("rows").and_then(|v| v.as_u64()).unwrap_or(30) as u16;
+                        let shell = value.get("shell").and_then(|v| v.as_str()).map(|s| s.to_string());
                         let link = link.clone();
                         let sessions = sessions.clone();
                         let ctx2 = ctx.clone();
                         tokio::spawn(async move {
-                            spawn_pty(link, sessions, ctx2, sid, cols.clamp(20, 300), rows.clamp(5, 120)).await;
+                            spawn_pty(link, sessions, ctx2, sid, cols.clamp(20, 300), rows.clamp(5, 120), shell).await;
+                        });
+                    }
+                    "shells_req" => {
+                        let rid = value.get("request_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let link = link.clone();
+                        tokio::spawn(async move {
+                            let mut payload = shell_profiles_json();
+                            if let Some(obj) = payload.as_object_mut() {
+                                obj.insert("type".into(), json!("shells_res"));
+                                obj.insert("request_id".into(), json!(rid));
+                            }
+                            link.send_json(&payload).await;
                         });
                     }
                     "pty_input" => {
@@ -464,6 +477,188 @@ async fn exec_command(
     }
 }
 
+#[derive(Clone)]
+struct ShellProfile {
+    id: String,
+    label: String,
+    path: String,
+    args: Vec<String>,
+}
+
+fn profile_json(p: &ShellProfile) -> Value {
+    json!({ "id": p.id, "label": p.label, "path": p.path, "args": p.args })
+}
+
+fn search_dirs() -> Vec<String> {
+    let mut dirs: Vec<String> = std::env::var("PATH")
+        .or_else(|_| std::env::var("Path"))
+        .ok()
+        .map(|p| std::env::split_paths(&p).map(|x| x.to_string_lossy().to_string()).collect())
+        .unwrap_or_default();
+    let mut extra: Vec<String> = Vec::new();
+    if cfg!(windows) {
+        let windir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        extra.push(format!("{}\\System32", windir));
+        extra.push(format!("{}\\System32\\WindowsPowerShell\\v1.0", windir));
+        extra.push(format!("{}\\System32\\WSL", windir));
+        extra.push("C:\\Program Files\\PowerShell\\7".into());
+        extra.push("C:\\Program Files\\Git\\bin".into());
+        extra.push("C:\\Program Files\\Git\\usr\\bin".into());
+        extra.push("C:\\Program Files (x86)\\Git\\bin".into());
+        extra.push("C:\\msys64\\usr\\bin".into());
+        extra.push("C:\\msys64\\mingw64\\bin".into());
+        extra.push("C:\\cygwin64\\bin".into());
+        extra.push("C:\\cygwin\\bin".into());
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            extra.push(format!("{}\\Programs\\Git\\bin", local));
+            extra.push(format!("{}\\Microsoft\\WindowsApps", local));
+        }
+    } else {
+        extra.push("/usr/local/bin".into());
+        extra.push("/opt/homebrew/bin".into());
+        extra.push("/opt/local/bin".into());
+        extra.push("/usr/bin".into());
+        extra.push("/bin".into());
+        extra.push("/usr/sbin".into());
+        extra.push("/sbin".into());
+        extra.push("/snap/bin".into());
+        extra.push("/run/current-system/sw/bin".into());
+        extra.push("/data/data/com.termux/files/usr/bin".into());
+    }
+    for d in extra {
+        if !d.is_empty() && !dirs.iter().any(|x| x.eq_ignore_ascii_case(&d)) {
+            dirs.push(d);
+        }
+    }
+    dirs
+}
+
+fn find_exe(names: &[&str], dirs: &[String], skip_substr: Option<&str>) -> Option<String> {
+    for d in dirs {
+        if let Some(skip) = skip_substr {
+            if d.to_ascii_lowercase().replace('/', "\\").contains(skip) {
+                continue;
+            }
+        }
+        for n in names {
+            let p = std::path::Path::new(d).join(n);
+            if p.is_file() {
+                return Some(p.to_string_lossy().to_string());
+            }
+        }
+    }
+    None
+}
+
+fn push_profile(profiles: &mut Vec<ShellProfile>, id: &str, label: &str, path: Option<String>, args: &[&str]) {
+    let Some(path) = path else { return; };
+    // De-duplicate shells that resolve to the exact same binary (e.g. sh -> bash symlink),
+    // keeping shell entries with distinct ids only when the binary is genuinely different.
+    let canon = std::fs::canonicalize(&path).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| path.clone());
+    if profiles.iter().any(|p| {
+        std::fs::canonicalize(&p.path).map(|q| q.to_string_lossy().to_string()).unwrap_or_else(|_| p.path.clone()) == canon
+    }) {
+        return;
+    }
+    profiles.push(ShellProfile {
+        id: id.to_string(),
+        label: label.to_string(),
+        path,
+        args: args.iter().map(|s| s.to_string()).collect(),
+    });
+}
+
+fn detect_shell_profiles() -> Vec<ShellProfile> {
+    let dirs = search_dirs();
+    let mut profiles: Vec<ShellProfile> = Vec::new();
+    if cfg!(windows) {
+        let comspec = std::env::var("COMSPEC").ok().filter(|p| std::path::Path::new(p).is_file());
+        let cmd_path = comspec.or_else(|| find_exe(&["cmd.exe"], &dirs, None));
+        push_profile(&mut profiles, "cmd", "命令提示符 (cmd.exe)", cmd_path, &["/Q"]);
+        push_profile(&mut profiles, "powershell", "Windows PowerShell", find_exe(&["powershell.exe"], &dirs, None), &["-NoLogo"]);
+        push_profile(&mut profiles, "pwsh", "PowerShell 7+ (pwsh)", find_exe(&["pwsh.exe"], &dirs, None), &["-NoLogo"]);
+        push_profile(&mut profiles, "wsl", "WSL (Linux 子系统)", find_exe(&["wsl.exe"], &dirs, None), &[]);
+        // Git Bash: avoid picking up C:\Windows\System32\bash.exe (the WSL launcher).
+        let bash_path = find_exe(&["bash.exe"], &dirs, Some("\\windows\\system32"));
+        push_profile(&mut profiles, "git-bash", "Git Bash (Bash)", bash_path, &["--login", "-i"]);
+        push_profile(&mut profiles, "zsh", "Zsh (MSYS2 / Cygwin)", find_exe(&["zsh.exe"], &dirs, None), &["-l"]);
+        push_profile(&mut profiles, "fish", "Fish (MSYS2 / Cygwin)", find_exe(&["fish.exe"], &dirs, None), &["-l"]);
+    } else {
+        let candidates: &[(&str, &str, &[&str], &[&str])] = &[
+            ("bash", "Bash", &["bash"], &["-l"]),
+            ("zsh", "Zsh", &["zsh"], &["-l"]),
+            ("fish", "Fish", &["fish"], &["-l"]),
+            ("sh", "sh (Bourne shell)", &["sh"], &["-l"]),
+            ("dash", "Dash", &["dash"], &["-l"]),
+            ("ksh", "Ksh", &["ksh"], &["-l"]),
+            ("tcsh", "Tcsh", &["tcsh"], &["-l"]),
+            ("csh", "Csh", &["csh"], &["-l"]),
+            ("mksh", "mksh", &["mksh"], &["-l"]),
+            ("ash", "ash", &["ash"], &["-l"]),
+            ("yash", "yash", &["yash"], &["-l"]),
+            ("nu", "Nushell", &["nu"], &["-l"]),
+            ("elvish", "Elvish", &["elvish"], &[]),
+            ("xonsh", "Xonsh", &["xonsh"], &[]),
+            ("pwsh", "PowerShell (pwsh)", &["pwsh"], &["-NoLogo"]),
+        ];
+        for (id, label, names, args) in candidates {
+            push_profile(&mut profiles, id, label, find_exe(names, &dirs, None), args);
+        }
+    }
+    profiles
+}
+
+fn default_shell_id(profiles: &[ShellProfile]) -> String {
+    #[cfg(not(windows))]
+    {
+        if let Ok(sh) = std::env::var("SHELL") {
+            let base = std::path::Path::new(&sh)
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if let Some(p) = profiles.iter().find(|p| p.id == base) {
+                return p.id.clone();
+            }
+        }
+    }
+    profiles.first().map(|p| p.id.clone()).unwrap_or_default()
+}
+
+fn resolve_shell_profile(requested: Option<&str>) -> Result<ShellProfile, String> {
+    let profiles = detect_shell_profiles();
+    if profiles.is_empty() {
+        return Err("目标设备未检测到可用的 Shell / 终端".into());
+    }
+    let default_id = default_shell_id(&profiles);
+    let req = requested.unwrap_or("").trim();
+    if req.is_empty() || req == "auto" || req == "default" {
+        return profiles
+            .iter()
+            .find(|p| p.id == default_id)
+            .cloned()
+            .or_else(|| profiles.first().cloned())
+            .ok_or_else(|| "目标设备未检测到可用的 Shell / 终端".to_string());
+    }
+    profiles.iter().find(|p| p.id == req).cloned().ok_or_else(|| {
+        format!(
+            "目标设备未找到终端「{}」，可用终端: {}",
+            req,
+            profiles.iter().map(|p| p.id.clone()).collect::<Vec<_>>().join(", ")
+        )
+    })
+}
+
+fn shell_profiles_json() -> Value {
+    let profiles = detect_shell_profiles();
+    let default_id = default_shell_id(&profiles);
+    let platform = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "unix" };
+    json!({
+        "shells": profiles.iter().map(profile_json).collect::<Vec<_>>(),
+        "default": default_id,
+        "platform": platform,
+    })
+}
+
 async fn spawn_pty(
     link: DeviceLink,
     sessions: PtySessions,
@@ -471,24 +666,28 @@ async fn spawn_pty(
     session_id: String,
     cols: u16,
     rows: u16,
+    shell_id: Option<String>,
 ) {
     let result = (|| -> Result<(), String> {
+        let profile = resolve_shell_profile(shell_id.as_deref())?;
         let pty_system = native_pty_system();
         let pair = pty_system
             .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
             .map_err(|e| e.to_string())?;
-        let shell = if cfg!(windows) {
-            std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string())
-        } else {
-            std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string())
-        };
-        let mut cmd = CommandBuilder::new(shell);
-        if cfg!(windows) {
-            cmd.arg("/Q");
-        } else {
-            cmd.arg("-l");
+        let mut cmd = CommandBuilder::new(&profile.path);
+        for a in &profile.args {
+            cmd.arg(a);
+        }
+        if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+            if !home.is_empty() && std::path::Path::new(&home).is_dir() {
+                cmd.cwd(home);
+            }
         }
         cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        if !cfg!(windows) {
+            cmd.env("SHELL", &profile.path);
+        }
         let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
@@ -531,8 +730,11 @@ async fn spawn_pty(
         let logs_dir = ctx.logs_dir.clone();
         let link_task = link.clone();
         let session_owned = session_id.clone();
+        let shell_id_log = profile.id.clone();
+        let shell_label_log = profile.label.clone();
+        let shell_path_log = profile.path.clone();
         tokio::spawn(async move {
-            crate::logs::system(&logs_dir, 100, json!({"event": "pty_opened", "session_id": session_owned, "cols": cols, "rows": rows}));
+            crate::logs::system(&logs_dir, 100, json!({"event": "pty_opened", "session_id": session_owned, "shell": shell_id_log, "shell_label": shell_label_log, "shell_path": shell_path_log, "cols": cols, "rows": rows}));
             let sid = session_owned.clone();
             loop {
                 tokio::select! {

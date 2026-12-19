@@ -514,6 +514,9 @@
           <select class="select" id="term-key-select" style="width:auto;min-width:220px;padding:6px 30px 6px 10px;font-size:12.5px">
             ${bound.map((k) => `<option value="${k.id}" ${initial && initial.id === k.id ? 'selected' : ''}>${AL.esc(keyName(k))} · ${AL.esc(k.key_display)} (${AL.statusInfo(k.status).label})</option>`).join('')}
           </select>
+          <select class="select" id="term-shell-select" title="选择要在目标设备上打开的终端 / Shell" style="width:auto;min-width:170px;padding:6px 30px 6px 10px;font-size:12.5px" disabled>
+            <option value="">检测可用终端…</option>
+          </select>
           <span id="term-route"></span>
           <span id="term-status" class="badge badge-gray"><span class="dot"></span>未连接</span>
           <span class="muted mono hide-sm" id="term-latency" style="font-size:11.5px">延迟 —</span>
@@ -525,12 +528,13 @@
         <div class="term-body" id="term-body"></div>
         <div id="term-fallback-wrap"></div>
       </div>
-      <div class="alert alert-info mt-16" style="font-size:12.5px">${AL.icon('lock', 14)} 终端链路与 Agent 共用同一套加密会话协议：输入输出经服务端网关转发至目标设备 PTY，平台不落盘明文命令输出。支持 Ctrl+C、Tab 补全、resize 自适应与 Vim/Top 等全屏程序。</div>`;
+      <div class="alert alert-info mt-16" style="font-size:12.5px">${AL.icon('lock', 14)} 终端链路与 Agent 共用同一套加密会话协议：输入输出经服务端网关转发至目标设备 PTY，平台不落盘明文命令输出。支持 Ctrl+C、Tab 补全、resize 自适应与 Vim/Top 等全屏程序；自动检测并切换目标设备上的所有终端 / Shell（Windows：CMD、Windows PowerShell、PowerShell 7+、WSL、Git Bash、MSYS2 Zsh/Fish；Linux / macOS：Bash、Zsh、Fish、sh、Dash、Ksh、Tcsh、Nushell 等）。</div>`;
     const termBody = body.querySelector('#term-body');
     const routeEl = body.querySelector('#term-route');
     const statusEl = body.querySelector('#term-status');
     const latEl = body.querySelector('#term-latency');
     const selectEl = body.querySelector('#term-key-select');
+    const shellEl = body.querySelector('#term-shell-select');
     let ws = null, term = null, fit = null, resizeObs = null, sessionKeyId = null;
 
     const setStatus = (text, cls) => {
@@ -550,6 +554,32 @@
 
     const sendJson = (obj) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); };
 
+    const loadShells = async (keyId) => {
+      if (!shellEl) return;
+      const k = bound.find((x) => x.id === keyId);
+      shellEl.disabled = true;
+      shellEl.innerHTML = '<option value="">检测可用终端…</option>';
+      if (!k || !k.device || !k.device.is_online) {
+        shellEl.innerHTML = '<option value="">设备离线</option>';
+        return;
+      }
+      try {
+        const res = await AL.api('/api/v1/agent/terminals?key_id=' + encodeURIComponent(keyId));
+        const shells = res.shells || [];
+        if (!shells.length) {
+          shellEl.innerHTML = '<option value="">默认终端（自动）</option>';
+          shellEl.disabled = false;
+          return;
+        }
+        shellEl.innerHTML = shells.map((s) => `<option value="${AL.esc(s.id)}" ${s.id === res.default ? 'selected' : ''}>${AL.esc(s.label || s.id)}</option>`).join('');
+        shellEl.title = shells.map((s) => `${s.label || s.id} · ${s.path || ''}`).join('\n');
+        shellEl.disabled = false;
+      } catch (e) {
+        shellEl.innerHTML = '<option value="">默认终端（自动检测）</option>';
+        shellEl.disabled = false;
+      }
+    };
+
     const connect = (keyId) => {
       cleanupTerm();
       const k = bound.find((x) => x.id === keyId);
@@ -564,7 +594,8 @@
       setStatus('连接中…', 'badge-amber');
       const cols = 100, rows = 28;
       const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-      const url = `${proto}${location.host}/api/v1/agent/pty?key_id=${encodeURIComponent(keyId)}&cols=${cols}&rows=${rows}`;
+      const chosenShell = shellEl && !shellEl.disabled ? shellEl.value : '';
+      const url = `${proto}${location.host}/api/v1/agent/pty?key_id=${encodeURIComponent(keyId)}&cols=${cols}&rows=${rows}${chosenShell ? '&shell=' + encodeURIComponent(chosenShell) : ''}`;
       let xtermReady = !!(window.Terminal && window.FitAddon);
       let fallbackEl = null, fallbackInput = null, fallbackBuf = '';
       if (xtermReady) {
@@ -655,7 +686,9 @@
     };
     body.querySelector('#term-connect-btn').addEventListener('click', () => connect(selectEl.value));
     body.querySelector('#term-disconnect-btn').addEventListener('click', () => { cleanupTerm(); setStatus('未连接', 'badge-gray'); routeEl.innerHTML = ''; latEl.textContent = '延迟 —'; termBody.innerHTML = '<div class="muted" style="padding:18px;font-family:var(--font-mono);font-size:12.5px">已断开连接。选择设备后点击「连接」重新打开加密终端。</div>'; });
-    selectEl.addEventListener('change', () => { cleanupTerm(); setStatus('未连接', 'badge-gray'); routeEl.innerHTML = ''; });
+    selectEl.addEventListener('change', () => { cleanupTerm(); setStatus('未连接', 'badge-gray'); routeEl.innerHTML = ''; loadShells(selectEl.value); });
+    shellEl.addEventListener('change', () => { if (ws && ws.readyState === 1) { connect(selectEl.value); } });
+    loadShells(initial.id);
     connect(initial.id);
   };
 

@@ -396,8 +396,8 @@
       ['windows_arm64', 'Windows arm64', 'desktop', links.windows_arm64],
       ['macos_arm64', 'macOS Apple Silicon', 'laptop', links.macos_arm64],
       ['macos_intel', 'macOS Intel', 'laptop', links.macos_intel],
-      ['linux_x64', 'Linux x86_64 (musl)', 'server', links.linux_x64],
-      ['linux_arm64', 'Linux aarch64 (musl)', 'server', links.linux_arm64],
+      ['linux_x64', 'Linux x86_64', 'server', links.linux_x64],
+      ['linux_arm64', 'Linux aarch64', 'server', links.linux_arm64],
     ];
     root.innerHTML = `
       ${AL.header('download')}

@@ -84,10 +84,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             HeaderValue::from_static("nosniff"),
         ));
 
-    let addr: SocketAddr = ([0, 0, 0, 0], port).into();
-    tracing::info!("AgentLink server listening on http://127.0.0.1:{}", port);
+    let bind_host = std::env::var("AGENTLINK_BIND_ADDR").unwrap_or_else(|_| "0.0.0.0".to_string());
+    let bind_ip: std::net::IpAddr = bind_host.parse().unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+    let addr: SocketAddr = (bind_ip, port).into();
+    tracing::info!("AgentLink server listening on http://{}:{}", bind_ip, port);
     println!("\n  AgentLink server ready");
-    println!("  URL:        http://127.0.0.1:{}", port);
+    println!("  URL:        http://{}:{}", bind_ip, port);
     println!("  Admin:      admin@agentlink.dev / Admin@AgentLink2026!");
     println!("  Database:   {}\n", db_path_str);
     let listener = tokio::net::TcpListener::bind(addr).await?;

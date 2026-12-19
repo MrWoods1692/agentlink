@@ -6,6 +6,8 @@
 
 <p align="center"><strong>面向 AI Agent 与开发者的跨平台、低占用、端到端加密远程控制与分布式中继平台。</strong></p>
 
+<p align="center">官网与在线控制台：<a href="https://agentlink.mrcwoods.com">https://agentlink.mrcwoods.com</a></p>
+
 全部功能免费、不限设备数量。只需在官网注册账号并生成 Device Key，在本地电脑安装 Rust CLI，即可让异地 AI Agent 通过官方 API（或本地协同客户端）远程操控该电脑的完整 Shell 权限；同时也可以在网页控制台通过 Web Terminal 直接操作名下所有设备。
 
 ---
@@ -14,8 +16,8 @@
 
 | 能力 | 说明 |
 | :--- | :--- |
+| 远程 Terminal | 浏览器或 CLI 交互式 PTY 终端，自动检测并切换目标设备上的所有终端 / Shell（Windows：CMD、Windows PowerShell / PowerShell 7+、WSL、Git Bash、MSYS2；Linux / macOS：Bash、Zsh、Fish、sh、Dash、Ksh、Tcsh、Nushell、Elvish、Xonsh 等），支持 Ctrl+C、Tab、resize、Vim/Top |
 | 远程 Shell 执行 | 官方 Agent API 或 CLI 发起命令，目标设备本地执行并返回 `exit_code / stdout / stderr` |
-| 交互式 Web Terminal | 浏览器内 xterm.js 终端，连接设备本地 PTY，支持 Ctrl+C、Tab、resize、Vim/Top |
 | Device Key | `al_live_` 高熵 Key 仅完整展示一次、仅存 SHA-256 哈希；严格 1:1 绑定一台设备，可重置 / 解绑 / 删除 |
 | 访问控制 ACL | 每台设备可配置 `allow_all` 或 `allow_list` 白名单；白名单模式要求调用端使用 Ed25519 对时间戳与随机 nonce 签名 |
 | 端到端加密 | 设备身份 Ed25519 + X25519 密钥交换 + HKDF-SHA256 + ChaCha20-Poly1305 加密帧，递增序号防重放 |
@@ -80,7 +82,7 @@ PORT=8080 AGENTLINK_PUBLIC_URL=http://127.0.0.1:8080 ./target/release/agentlink-
 
 ### 4. 注册并生成 Device Key
 
-1. 打开官网点击「免费开始」注册账号并登录。
+1. 打开官网点击「免费开始」注册账号并登录（登录支持邮箱或用户名）。
 2. 进入控制台 →「设备与 Key」→ 点击「生成 Key」。
 3. 完整复制只展示一次的 Device Key（`al_live_...`），妥善保存。
 
@@ -121,7 +123,7 @@ agentlink exec --target al_live_目标Key --cmd "ls -la /tmp"
 
 **方式 C：网页控制台 Web Terminal**
 
-进入控制台 →「Web Terminal」→ 选择在线设备，即可在浏览器内打开加密终端。
+进入控制台 →「Web Terminal」→ 选择在线设备，在工具栏的终端下拉框中切换目标设备已有的任意终端 / Shell（自动检测），即可在浏览器内打开加密终端。
 
 ---
 

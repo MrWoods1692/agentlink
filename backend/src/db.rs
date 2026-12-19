@@ -35,6 +35,13 @@ pub async fn init_db(path: &str) -> Result<SqlitePool, Box<dyn std::error::Error
     let _ = sqlx::raw_sql("ALTER TABLE sessions ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0;")
         .execute(&pool)
         .await;
+    // Lightweight migration for databases created before username login support.
+    let _ = sqlx::raw_sql("ALTER TABLE users ADD COLUMN username TEXT;")
+        .execute(&pool)
+        .await;
+    let _ = sqlx::raw_sql("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username);")
+        .execute(&pool)
+        .await;
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS page_config_history (
             id TEXT PRIMARY KEY,
@@ -113,11 +120,11 @@ async fn seed_settings(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Erro
         ("email_whitelist", json!(DEFAULT_EMAIL_WHITELIST)),
         ("download_links", json!({
             "windows_x64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-pc-windows-msvc.exe",
-            "windows_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-aarch64-pc-windows-msvc.exe",
+            "windows_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-pc-windows-msvc.exe",
             "macos_intel": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-apple-darwin",
             "macos_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-aarch64-apple-darwin",
-            "linux_x64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-unknown-linux-musl",
-            "linux_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-aarch64-unknown-linux-musl",
+            "linux_x64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-unknown-linux-gnu",
+            "linux_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-aarch64-unknown-linux-gnu",
             "version": "v1.0.0"
         })),
     ];

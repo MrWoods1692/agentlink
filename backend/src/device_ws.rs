@@ -204,7 +204,7 @@ async fn handle_device_socket(
                 };
                 let Ok(value) = serde_json::from_slice::<Value>(&pt) else { continue; };
                 let mtype = value.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                if mtype == "exec_res" || mtype == "logs_res" {
+                if mtype == "exec_res" || mtype == "logs_res" || mtype == "shells_res" {
                     if let Some(rid) = value.get("request_id").and_then(|v| v.as_str()) {
                         if let Some(txw) = state.hub.pending.lock().await.remove(rid) {
                             let _ = txw.send(value);
@@ -366,6 +366,7 @@ pub async fn open_pty_session(
     user_id: &str,
     cols: u16,
     rows: u16,
+    shell: Option<String>,
 ) -> Result<(String, mpsc::UnboundedReceiver<String>), crate::util::ApiError> {
     let conn = {
         let devices = state.hub.devices.lock().await;
@@ -398,6 +399,7 @@ pub async fn open_pty_session(
             "session_id": session_id,
             "cols": cols,
             "rows": rows,
+            "shell": shell.unwrap_or_default(),
         }))
         .await;
     if !sent {

@@ -35,7 +35,7 @@
         ${oauthErr ? `<div class="alert alert-error">第三方登录失败：${AL.esc(oauthErr)}</div>` : ''}
         <div id="login-alert"></div>
         <form id="login-form" autocomplete="on">
-          <div class="field"><label>邮箱</label><input class="input" id="login-email" type="email" placeholder="you@gmail.com" required autocomplete="email"></div>
+          <div class="field"><label>邮箱或用户名</label><input class="input" id="login-email" type="text" placeholder="you@gmail.com 或用户名" required autocomplete="username"></div>
           <div class="field"><label>密码</label><input class="input" id="login-password" type="password" placeholder="输入密码" required autocomplete="current-password"></div>
           <div id="login-captcha" class="hidden"></div>
           <div class="row between mb-16" style="font-size:12.5px"><span></span><a href="#/reset" style="color:var(--cyan)">忘记密码？</a></div>

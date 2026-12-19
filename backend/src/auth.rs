@@ -197,7 +197,7 @@ fn session_cookie(state: &AppState, token: &str) -> String {
 
 pub async fn user_public_json(pool: &SqlitePool, user_id: &str) -> ApiResult<Value> {
     let r = sqlx::query(
-        "SELECT id, primary_email, nickname, bio, avatar_url, hide_on_leaderboard, role, user_type_id, status, created_at FROM users WHERE id = ?",
+        "SELECT id, username, primary_email, nickname, bio, avatar_url, hide_on_leaderboard, role, user_type_id, status, created_at FROM users WHERE id = ?",
     )
     .bind(user_id)
     .fetch_optional(pool)
@@ -223,6 +223,7 @@ pub async fn user_public_json(pool: &SqlitePool, user_id: &str) -> ApiResult<Val
     };
     Ok(json!({
         "id": r.get::<String, _>("id"),
+        "username": r.get::<Option<String>, _>("username"),
         "email": r.get::<String, _>("primary_email"),
         "nickname": r.get::<String, _>("nickname"),
         "bio": r.get::<String, _>("bio"),
@@ -245,6 +246,15 @@ pub async fn user_by_email(pool: &SqlitePool, email: &str) -> ApiResult<Option<s
     .await
     .map_err(|e| ApiError::internal(e.to_string()))?;
     Ok(row)
+}
+
+async fn user_by_username(pool: &SqlitePool, username: &str) -> ApiResult<Option<sqlx::sqlite::SqliteRow>> {
+    let username = username.trim().to_ascii_lowercase();
+    sqlx::query("SELECT * FROM users WHERE lower(username) = ?")
+        .bind(&username)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))
 }
 
 pub async fn check_user_banned(pool: &SqlitePool, user_id: &str) -> ApiResult<()> {
@@ -551,11 +561,15 @@ pub async fn login(
     }
     let _ = failed_count;
 
-    let user_row = user_by_email(&state.pool, &email).await?;
+    let user_row = if email.contains('@') {
+        user_by_email(&state.pool, &email).await?
+    } else {
+        user_by_username(&state.pool, &email).await?
+    };
     let Some(u) = user_row else {
         record_login_failure(&state, &fail_key).await;
         audit(&state.pool, None, "auth.login_failed", Some("email"), Some(&email), &ip, json!({"reason": "not_found"})).await;
-        return Err(ApiError::unauthorized("INVALID_CREDENTIALS", "邮箱或密码错误"));
+        return Err(ApiError::unauthorized("INVALID_CREDENTIALS", "邮箱/用户名或密码错误"));
     };
     let hash: String = u.get("password_hash");
     let ok = PasswordHash::new(&hash)
@@ -565,7 +579,7 @@ pub async fn login(
     if !ok {
         record_login_failure(&state, &fail_key).await;
         audit(&state.pool, Some(u.get::<String, _>("id").as_str()), "auth.login_failed", Some("email"), Some(&email), &ip, json!({"reason": "bad_password"})).await;
-        return Err(ApiError::unauthorized("INVALID_CREDENTIALS", "邮箱或密码错误"));
+        return Err(ApiError::unauthorized("INVALID_CREDENTIALS", "邮箱/用户名或密码错误"));
     }
     state.hub.login_failures.lock().await.remove(&fail_key);
     let user_id: String = u.get("id");
