@@ -183,7 +183,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .container { width: 100%; max-width: 1200px; margin: 0 auto; padding: 0 24px; }
 .header-inner { display: flex; align-items: center; gap: 28px; height: 64px; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16.5px; letter-spacing: -0.02em; }
-.brand-mark { width: 28px; height: 28px; flex: none; filter: drop-shadow(0 0 12px rgba(34, 211, 238, 0.4)); }
+.brand-mark { width: 28px; height: 28px; flex: none; display: block; border-radius: 7px; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.06), 0 6px 16px rgba(0, 0, 0, 0.28); }
 .nav-links { display: flex; align-items: center; gap: 4px; }
 .nav-links a { padding: 7px 12px; border-radius: 8px; color: var(--text-soft); font-size: 13.5px; transition: all .15s; }
 .nav-links a:hover, .nav-links a.active { color: var(--text); background: var(--panel-2); }

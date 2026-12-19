@@ -60,7 +60,7 @@
   };
 
   AL.brandMark = function () {
-    return `<svg class="brand-mark" viewBox="0 0 32 32" fill="none"><defs><linearGradient id="bm" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#22D3EE"/><stop offset="1" stop-color="#6366F1"/></linearGradient></defs><rect x="6.2" y="6.2" width="19.6" height="19.6" rx="5" transform="rotate(45 16 16)" fill="url(#bm)"/><circle cx="16" cy="16" r="3.6" fill="#0B0D12"/><circle cx="16" cy="16" r="1.3" fill="#22D3EE"/></svg>`;
+    return `<img class="brand-mark" src="/assets/logo.svg" width="28" height="28" alt="AgentLink Logo">`;
   };
 
   AL.theme = {

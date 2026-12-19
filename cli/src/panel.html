@@ -12,7 +12,7 @@
   .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}.muted{color:var(--muted)}.hidden{display:none!important}
   .row{display:flex;align-items:center;gap:10px}.between{justify-content:space-between}.wrap{flex-wrap:wrap}.grow{flex:1}.mt8{margin-top:8px}.mt12{margin-top:12px}.mt16{margin-top:16px}.mb8{margin-bottom:8px}.mb12{margin-bottom:12px}.mb16{margin-bottom:16px}
   header{height:62px;display:flex;align-items:center;gap:14px;padding:0 24px;border-bottom:1px solid var(--border);background:rgba(11,13,18,.9);backdrop-filter:blur(14px);position:sticky;top:0;z-index:20}
-  .mark{width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,#22D3EE,#6366F1);display:flex;align-items:center;justify-content:center;color:#061016;font-weight:800;font-size:13px;transform:rotate(45deg)}.mark span{transform:rotate(-45deg)}
+  .mark{width:30px;height:30px;flex:none;display:block;border-radius:7px;overflow:hidden;box-shadow:0 4px 14px rgba(0,0,0,.3)}
   header h1{font-size:15px;margin:0;font-weight:700;letter-spacing:-.01em}
   .tag{font-size:10.5px;padding:2px 8px;border-radius:999px;border:1px solid var(--border2);color:var(--muted)}
   nav{display:flex;gap:4px;margin-left:16px;overflow-x:auto}
@@ -55,7 +55,23 @@
 </head>
 <body>
 <header>
-  <div class="mark"><span>A</span></div>
+  <svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="30" height="30" role="img" aria-label="AgentLink Logo">
+    <title>AgentLink Logo</title>
+    <rect width="256" height="256" fill="#FFFFFF"/>
+    <g fill="#141413">
+      <circle cx="128" cy="128" r="22"/>
+      <path d="M 136.50,112.00 Q 135.20,80.50 137.50,50.08 Q 133.22,42.00 128.00,42.00 Q 122.78,42.00 118.50,50.08 Q 120.80,80.50 119.50,112.00 Z"/>
+      <path d="M 144.00,120.19 Q 158.60,99.62 174.66,82.58 Q 176.14,74.24 172.33,71.26 Q 168.51,68.28 160.79,71.74 Q 148.13,91.45 131.70,110.59 Z"/>
+      <path d="M 145.84,131.14 Q 174.51,120.33 203.29,113.21 Q 209.45,106.85 207.89,102.04 Q 206.33,97.23 197.61,95.71 Q 170.13,106.87 140.59,114.97 Z"/>
+      <path d="M 141.31,139.62 Q 164.11,145.01 184.08,152.92 Q 192.08,151.24 193.37,146.74 Q 194.65,142.25 188.76,136.58 Q 167.64,132.71 145.45,125.20 Z"/>
+      <path d="M 131.39,145.66 Q 150.65,168.30 166.42,192.12 Q 174.50,195.73 178.48,192.62 Q 182.47,189.50 180.92,180.79 Q 161.62,159.73 144.31,135.56 Z"/>
+      <path d="M 120.56,144.27 Q 122.70,171.21 121.39,196.62 Q 125.71,204.13 130.65,203.95 Q 135.60,203.78 139.38,195.99 Q 136.30,170.74 136.55,143.71 Z"/>
+      <path d="M 112.01,136.51 Q 95.47,163.35 76.55,187.29 Q 75.58,196.38 79.91,199.30 Q 84.24,202.22 92.30,197.92 Q 107.41,171.41 126.10,146.02 Z"/>
+      <path d="M 110.37,126.33 Q 87.91,135.69 66.15,141.36 Q 60.60,147.50 62.22,151.94 Q 63.84,156.39 72.03,157.52 Q 92.35,147.87 115.56,140.61 Z"/>
+      <path d="M 114.94,115.52 Q 85.15,108.39 57.31,98.16 Q 48.65,99.98 47.25,104.85 Q 45.86,109.71 52.24,115.85 Q 81.26,121.92 110.30,131.66 Z"/>
+      <path d="M 124.91,110.47 Q 108.63,90.04 96.02,69.01 Q 88.42,65.29 84.50,68.13 Q 80.59,70.98 81.78,79.36 Q 97.88,97.84 112.29,119.64 Z"/>
+    </g>
+  </svg>
   <h1>AgentLink 本地管理面板 <span class="tag" id="ver-tag">v1.0.0</span></h1>
   <nav id="nav">
     <button data-tab="overview" class="active">状态总览</button>
