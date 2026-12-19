@@ -7,7 +7,7 @@
 #define MyAppURL "https://agentlink.mrcwoods.com"
 
 #ifndef AppVersion
-  #define AppVersion "1.0.2"
+  #define AppVersion "1.0.3"
 #endif
 #ifndef SourceExe
   #define SourceExe "..\target\x86_64-pc-windows-msvc\release\agentlink.exe"
@@ -67,8 +67,8 @@ begin
   KeyPage := CreateInputQueryPage(wpSelectTasks,
     '设备配置 · Device Key',
     '在安装窗口中完成设备绑定',
-    '请先登录官网控制台生成 Device Key（格式 al_live_...），填入下方后安装器会自动完成绑定。' + #13#10 +
-    '留空则跳过绑定，安装后仍可运行 agentlink setup 手动配置。');
+    '请先登录官网控制台生成 Device Key（格式 al_live_...）。' + #13#10 +
+    'Key 为必填项，安装器会在安装完成后验证 Key 并绑定此设备。');
   KeyPage.Add('控制面服务器地址:', False);
   KeyPage.Add('Device Key:', False);
   KeyPage.Values[0] := 'https://agentlink.mrcwoods.com';
@@ -89,9 +89,9 @@ begin
       Result := False;
       Exit;
     end;
-    if (K <> '') and (Pos('al_live_', K) <> 1) then
+    if (K = '') or (Pos('al_live_', K) <> 1) then
     begin
-      MsgBox('Device Key 格式不正确，应以 al_live_ 开头。', mbError, MB_OK);
+      MsgBox('请填写有效的 Device Key（以 al_live_ 开头）。可在官网控制台「设备与 Key」中生成。', mbError, MB_OK);
       Result := False;
     end;
   end;
@@ -139,17 +139,12 @@ var
 begin
   S := Trim(KeyPage.Values[0]);
   K := Trim(KeyPage.Values[1]);
-  if K = '' then
-  begin
-    MsgBox('安装完成。未填写 Device Key，已跳过设备绑定。' + #13#10 + '稍后可运行 agentlink setup 完成配置。', mbInformation, MB_OK);
-    Exit;
-  end;
   Exe := ExpandConstant('{app}\agentlink.exe');
   LogFile := ExpandConstant('{app}\setup.log');
   Params := 'setup --server "' + S + '" --key "' + K + '" --yes --relay false';
   Cmd := '/c ""' + Exe + '" ' + Params + ' > "' + LogFile + '" 2>&1"';
   if Exec(ExpandConstant('{cmd}'), Cmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
-    MsgBox('安装完成，Device Key 已配置，设备绑定成功。' + #13#10 + '运行 agentlink status 查看状态。', mbInformation, MB_OK)
+    MsgBox('安装完成，Device Key 已验证，设备绑定成功。' + #13#10 + '可打开 AgentLink 本地面板管理设备。', mbInformation, MB_OK)
   else
     MsgBox('安装完成，但设备绑定失败。' + #13#10 + '请查看日志: ' + LogFile + #13#10 + '确认 Key 有效且网络可达后，运行 agentlink setup 重试。', mbError, MB_OK);
 end;

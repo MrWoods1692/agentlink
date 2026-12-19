@@ -123,7 +123,7 @@ async fn api_status(State(ctx): State<Arc<Ctx>>, headers: HeaderMap) -> Response
         "lan_ip": sysproc::local_ip(),
         "hw_spec": spec,
         "metrics": metrics,
-        "route": "relay",
+        "route": "unknown",
         "started_at": ctx.started_at,
         "uptime_sec": uptime,
         "logs_dir": ctx.logs_dir.to_string_lossy(),
@@ -147,6 +147,7 @@ async fn api_status(State(ctx): State<Arc<Ctx>>, headers: HeaderMap) -> Response
             "monthly_bytes": relay.monthly_bytes,
         },
         "panel_port": cfg.panel_port,
+        "autostart": cfg.autostart,
     }))
     .into_response()
 }
@@ -223,7 +224,7 @@ async fn api_network_put(
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "PROXY_URL_REQUIRED", "message": "自定义代理模式需要填写代理地址"}))).into_response();
     }
     let mode_label = body.net_mode.clone();
-    let mut cfg = cfg_now;
+    let mut cfg = cfg_now.clone();
     cfg.net_mode = body.net_mode;
     cfg.proxy_url = body.proxy_url.trim().to_string();
     cfg.bind_interface = body.bind_interface.trim().to_string();
@@ -231,7 +232,11 @@ async fn api_network_put(
     cfg.custom_public_port = body.custom_public_port;
     cfg.custom_local_port = body.custom_local_port;
     cfg.custom_proto = if body.custom_proto == "udp" || body.custom_proto == "both" { body.custom_proto } else { "tcp".to_string() };
-    cfg.public_endpoint_verified = body.public_endpoint_verified && !cfg.custom_public_host.is_empty();
+    // Only the server verification endpoint may set this flag.
+    if cfg.custom_public_host != cfg_now.custom_public_host || cfg.custom_public_port != cfg_now.custom_public_port
+        || cfg.custom_local_port != cfg_now.custom_local_port || cfg.custom_proto != cfg_now.custom_proto {
+        cfg.public_endpoint_verified = false;
+    }
     if let Err(e) = crate::config::save_config(&cfg) {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "SAVE_FAILED", "message": e}))).into_response();
     }
@@ -337,7 +342,7 @@ async fn api_relay_put(
     if !name.is_empty() && (name.chars().count() < 2 || name.chars().count() > 32) {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "INVALID_NODE_NAME", "message": "节点名称长度需为 2–32 个字符"}))).into_response();
     }
-    if body.limit_mbps < 0.0 {
+    if !body.limit_mbps.is_finite() || body.limit_mbps < 0.0 {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "INVALID_LIMIT", "message": "带宽上限不能为负数"}))).into_response();
     }
     cfg.relay_enabled = body.enabled;
@@ -470,7 +475,7 @@ async fn api_action(
     match action.as_str() {
         "restart" => {
             crate::logs::system(&ctx.logs_dir, 100, json!({"event": "panel_restart_requested"}));
-            spawn_detached_self("run");
+            spawn_detached_self(&format!("restart-waiter {}", std::process::id()));
             tokio::spawn(async {
                 tokio::time::sleep(Duration::from_millis(400)).await;
                 std::process::exit(0);
@@ -495,7 +500,7 @@ pub fn spawn_detached_self(arg: &str) {
         Err(_) => return,
     };
     let mut cmd = std::process::Command::new(exe);
-    cmd.arg(arg);
+    cmd.args(arg.split_whitespace());
     cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::null());
     cmd.stderr(std::process::Stdio::null());

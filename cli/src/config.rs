@@ -166,20 +166,49 @@ pub fn save_config(cfg: &Config) -> Result<(), String> {
     ensure_home().map_err(|e| e.to_string())?;
     let text = toml::to_string_pretty(cfg).map_err(|e| e.to_string())?;
     let path = config_path();
-    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    let temp = path.with_extension("toml.tmp");
+    std::fs::write(&temp, text).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600));
     }
+    #[cfg(windows)]
+    if path.exists() {
+        let backup = path.with_extension("toml.bak");
+        if backup.exists() {
+            std::fs::remove_file(&backup).map_err(|e| format!("清理旧配置备份失败: {}", e))?;
+        }
+        std::fs::rename(&path, &backup).map_err(|e| format!("备份原配置失败: {}", e))?;
+        if let Err(e) = std::fs::rename(&temp, &path) {
+            let _ = std::fs::rename(&backup, &path);
+            return Err(format!("保存配置失败，原配置已恢复: {}", e));
+        }
+        let _ = std::fs::remove_file(backup);
+        return Ok(());
+    }
+    std::fs::rename(&temp, &path).map_err(|e| format!("保存配置失败: {}", e))?;
     Ok(())
 }
 
 pub fn mask_key(key: &str) -> String {
-    if key.len() <= 12 {
+    if key.chars().count() <= 12 {
         return "••••".to_string();
     }
-    format!("{}••••{}", &key[..12], &key[key.len() - 4..])
+    let prefix: String = key.chars().take(12).collect();
+    let suffix: String = key.chars().rev().take(4).collect::<String>().chars().rev().collect();
+    format!("{}••••{}", prefix, suffix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mask_key;
+
+    #[test]
+    fn masks_unicode_without_splitting_characters() {
+        assert_eq!(mask_key("al_live_测试设备密钥安全"), "al_live_测试设备••••密钥安全");
+        assert_eq!(mask_key("短Key"), "••••");
+    }
 }
 
 pub fn server_http_base(cfg: &Config) -> String {

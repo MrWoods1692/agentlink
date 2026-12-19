@@ -110,7 +110,8 @@ pub async fn run_daemon(ctx: Arc<Ctx>) -> Result<(), String> {
                             let client = sysproc::build_http_client(&cfg);
                             let mut admin_email = String::new();
                             if let Ok(resp) = client
-                                .get(format!("{}/api/v1/agent/status?key={}", server, urlencoding::encode(&cfg.key)))
+                                .get(format!("{}/api/v1/agent/status", server))
+                                .header("X-Agent-Key", &cfg.key)
                                 .send()
                                 .await
                             {
@@ -414,6 +415,7 @@ async fn exec_command(
     timeout_sec: u64,
     env_map: HashMap<String, String>,
 ) -> (i64, String, String) {
+    let timeout_sec = timeout_sec.clamp(1, 3600);
     let mut cmd = if cfg!(windows) {
         let mut c = tokio::process::Command::new("cmd");
         c.arg("/C").arg(&command);
@@ -469,9 +471,13 @@ async fn exec_command(
         Ok(Err(e)) => (1, String::new(), format!("等待进程失败: {}", e)),
         Err(_) => {
             let _ = child.kill().await;
+            #[cfg(windows)]
+            if let Some(pid) = child.id() {
+                let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).output();
+            }
             let _ = child.wait().await;
-            let out = out_task.await.unwrap_or_default();
-            let err = err_task.await.unwrap_or_default();
+            let out = tokio::time::timeout(Duration::from_secs(2), out_task).await.ok().and_then(Result::ok).unwrap_or_default();
+            let err = tokio::time::timeout(Duration::from_secs(2), err_task).await.ok().and_then(Result::ok).unwrap_or_default();
             (124, out, format!("{}\n[AgentLink] 命令执行超时（{} 秒），进程已终止", err, timeout_sec))
         }
     }

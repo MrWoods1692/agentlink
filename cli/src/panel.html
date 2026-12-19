@@ -195,6 +195,16 @@
   .mode-card.active span{color:var(--primary);opacity:.78}
   @media(max-width:600px){header{background:color-mix(in srgb,var(--bg) 94%,transparent)}}
   @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+  @media(max-width:600px){
+    header{gap:8px}.tag{display:none}.row.between{align-items:flex-start;gap:10px}
+    .row{flex-wrap:wrap}.row>.btn{min-height:38px}.card h2{margin-bottom:13px}
+    .kv{grid-template-columns:minmax(76px,auto) minmax(0,1fr)}
+    .kv dd{overflow-wrap:anywhere}.mode-card{padding:13px 12px}
+    .mode-card span{font-size:11px}.mode-grid{gap:8px}
+    .stat .val{font-size:23px}.card{overflow:hidden}
+    table{display:block;overflow-x:auto;max-width:100%}
+    #sec-log-box,#log-box{overflow-x:auto}
+  }
 </style>
 </head>
 <body>
@@ -253,9 +263,14 @@
     const headers = Object.assign({}, opts.headers || {});
     let body = opts.body;
     if (body && !(body instanceof FormData)) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
-    const res = await fetch(path, { method: opts.method || 'GET', headers, body, credentials: 'same-origin' });
+    let res;
+    try {
+      res = await fetch(path, { method: opts.method || 'GET', headers, body, credentials: 'same-origin', signal: AbortSignal.timeout(12000) });
+    } catch (e) {
+      throw new Error(e.name === 'TimeoutError' ? '本地面板响应超时，请检查客户端状态' : '无法连接本地面板，请检查客户端状态');
+    }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) { const err = new Error(data.message || ('请求失败 ' + res.status)); err.code = data.error; throw err; }
+    if (!res.ok) { const err = new Error(data.message || ('请求失败 ' + res.status)); err.code = data.error; err.data = data; throw err; }
     return data;
   }
   let tab = 'overview';
@@ -338,7 +353,7 @@
               <input id="net-bind" placeholder="例如 192.168.1.20" value="${esc(net.bind_interface || '')}">
             </label>
           </div>
-          <div class="alert a-info">局域网与 P2P 保护：无论使用哪种代理模式，localhost、127.0.0.1 与 RFC1918 内网网段（10/8、172.16/12、192.168/16）默认自动绕过代理，确保 LAN 直连优先不被误代理。</div>
+          <div class="alert a-info">局域网与 P2P 保护：localhost、127.0.0.1 与 RFC1918 内网网段默认绕过代理。代理与源 IP 设置目前用于 HTTP 请求，主 WebSocket 仍使用直连。</div>
           <h2 style="margin-top:18px">NAT 机 / 端口转发公网入口（单方公网直连与中继贡献）</h2>
           <div class="grid g4">
             <label class="field">公网地址（IPv4 / IPv6 / 域名）<input id="pe-host" placeholder="nat1.example.com" value="${esc(net.custom_public_host || '')}"></label>
@@ -369,7 +384,7 @@
           custom_public_port: ext,
           custom_local_port: local,
           custom_proto: $('#pe-proto').value,
-          public_endpoint_verified: !!host && ext > 0,
+          public_endpoint_verified: net.public_endpoint_verified === true,
         };
         try { const r = await api('/api/panel/network', { method: 'PUT', body }); toast(r.message || '已保存'); await refresh(); } catch (e) { toast(e.message, 'err'); }
       });
@@ -482,7 +497,7 @@
         setTimeout(() => { api('/api/panel/action/restart', { method: 'POST' }).catch(() => {}); }, 800);
       } catch (e) { toast(e.message + (e.data && e.data.admin_email ? ' · 管理员邮箱 ' + e.data.admin_email : ''), 'err'); }
     });
-    $('#svc-restart').addEventListener('click', async () => { try { await api('/api/panel/action/restart', { method: 'POST' }); toast('守护进程正在重启，页面将在 2 秒后刷新'); setTimeout(() => location.reload(), 2200); } catch (e) { toast(e.message, 'err'); } });
+    $('#svc-restart').addEventListener('click', async () => { try { await api('/api/panel/action/restart', { method: 'POST' }); toast('重启指令已发送，将在旧进程退出后启动'); setTimeout(() => location.reload(), 4500); } catch (e) { toast(e.message, 'err'); } });
     $('#svc-stop').addEventListener('click', async () => { if (!confirm('确认停止本机 AgentLink 守护进程？停止后设备将离线，Web Terminal 与 Agent 调用不可用。')) return; try { await api('/api/panel/action/stop', { method: 'POST' }); document.body.innerHTML = '<div class="empty" style="margin-top:120px;font-size:15px">AgentLink 守护进程已停止。可在终端运行 agentlink start 重新启动。</div>'; } catch (e) { toast(e.message, 'err'); } });
     $('#svc-diag').addEventListener('click', exportDiagnostics);
   }

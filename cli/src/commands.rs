@@ -17,9 +17,16 @@ pub fn pid_alive(pid: u32) -> bool {
     #[cfg(target_os = "windows")]
     {
         let out = std::process::Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {}", pid), "/NH"])
+            .args(["/FI", &format!("PID eq {}", pid), "/FI", "IMAGENAME eq agentlink.exe", "/NH", "/FO", "CSV"])
             .output();
-        return out.map(|o| String::from_utf8_lossy(&o.stdout).contains(&pid.to_string())).unwrap_or(false);
+        return out.map(|o| {
+            let stdout = String::from_utf8_lossy(&o.stdout);
+            stdout.lines().any(|line| {
+                let mut fields = line.split("\",\"");
+                fields.next().map(|s| s.trim_matches('"').eq_ignore_ascii_case("agentlink.exe")).unwrap_or(false)
+                    && fields.next().map(|s| s.trim_matches('"') == pid.to_string()).unwrap_or(false)
+            })
+        }).unwrap_or(false);
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -115,6 +122,7 @@ pub struct SetupOpts {
 pub async fn cmd_setup(opts: SetupOpts) -> Result<(), String> {
     config::ensure_home().map_err(|e| e.to_string())?;
     let mut cfg = config::load_config();
+    // Explicit --yes accepts the defaults, including the recommended autostart.
     let interactive = !opts.yes;
     println!("\n  AgentLink 可视化安装向导");
     println!("  ────────────────────────────────────────────");
@@ -167,7 +175,7 @@ pub async fn cmd_setup(opts: SetupOpts) -> Result<(), String> {
     let health = client.get(format!("{}/healthz", base)).send().await;
     match &health {
         Ok(r) if r.status().is_success() => println!("  [✓] 控制面连通性正常: {}", base),
-        Ok(r) => println!("  [!] 控制面返回 HTTP {}", r.status()),
+        Ok(r) => return Err(format!("控制面返回 HTTP {}，请检查服务地址", r.status())),
         Err(e) => return Err(format!("无法连接控制面 {}: {}", base, e)),
     }
 
@@ -241,7 +249,7 @@ pub async fn cmd_setup(opts: SetupOpts) -> Result<(), String> {
             .interact()
             .map_err(|e| e.to_string())?
     } else {
-        false
+        cfg.autostart
     };
     cfg.autostart = autostart;
     if autostart {
@@ -317,11 +325,21 @@ pub fn cmd_stop() -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/F"]).output();
+        let output = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).output().map_err(|e| format!("停止进程失败: {}", e))?;
+        if !output.status.success() {
+            return Err(format!("停止进程失败 (PID {}): {}", pid, String::from_utf8_lossy(&output.stderr).trim()));
+        }
     }
     #[cfg(not(target_os = "windows"))]
     {
         let _ = std::process::Command::new("kill").args([&pid.to_string()]).status();
+    }
+    for _ in 0..30 {
+        if !pid_alive(pid) { break; }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if pid_alive(pid) {
+        return Err(format!("进程 {} 尚未退出，请检查权限或手动结束后重试", pid));
     }
     let _ = std::fs::remove_file(config::pid_path());
     println!("AgentLink 守护进程已停止 (PID {})", pid);
@@ -336,7 +354,7 @@ pub async fn cmd_status() -> Result<(), String> {
     println!("\n  AgentLink 状态");
     println!("  ────────────────────────────────────────────");
     println!("  服务地址    : {}", cfg.server_url);
-    println!("  Device Key  : {} ({}…{})", config::mask_key(&cfg.key), &cfg.key[..8.min(cfg.key.len())], &cfg.key[cfg.key.len().saturating_sub(4)..]);
+    println!("  Device Key  : {}", config::mask_key(&cfg.key));
     println!("  设备 ID     : {}", if cfg.device_id.is_empty() { "-" } else { &cfg.device_id });
     let running = read_pid().filter(|p| pid_alive(*p));
     match running {
@@ -350,8 +368,8 @@ pub async fn cmd_status() -> Result<(), String> {
 
     let client = sysproc::build_http_client(&cfg);
     let base = config::server_http_base(&cfg);
-    let url = format!("{}/api/v1/agent/status?key={}", base, urlencoding::encode(&cfg.key));
-    match client.get(&url).send().await {
+    let url = format!("{}/api/v1/agent/status", base);
+    match client.get(&url).header("X-Agent-Key", &cfg.key).send().await {
         Ok(resp) => {
             let status = resp.status();
             let body: Value = resp.json().await.unwrap_or(json!({}));
@@ -395,8 +413,23 @@ pub async fn cmd_run() -> Result<(), String> {
     let pid = std::process::id();
     let _ = std::fs::write(config::pid_path(), pid.to_string());
     let res = crate::daemon::run_daemon(ctx).await;
-    let _ = std::fs::remove_file(config::pid_path());
+    if read_pid() == Some(pid) {
+        let _ = std::fs::remove_file(config::pid_path());
+    }
     res
+}
+
+pub fn restart_after_exit(pid: u32) {
+    for _ in 0..300 {
+        if !pid_alive(pid) {
+            if let Err(e) = spawn_daemon() {
+                eprintln!("重启守护进程失败: {}", e);
+            }
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    eprintln!("重启取消：原守护进程未在 60 秒内退出 (PID {})", pid);
 }
 
 // ---------------------------------------------------------------------------
@@ -528,7 +561,7 @@ pub fn cmd_relay_limit(rate: &str) -> Result<(), String> {
     cfg.relay_limit_mbps = mbps;
     config::save_config(&cfg)?;
     if mbps > 0.0 {
-        println!("中继贡献带宽上限已设置为 {} Mbps（令牌桶限速将在守护进程下一次心跳生效）", mbps);
+        println!("中继贡献带宽上限已设置为 {} Mbps（请执行 agentlink restart 使运行中的守护进程加载新配置）", mbps);
     } else {
         println!("中继贡献带宽上限已设置为不限速（使用网卡可用上限）");
     }
@@ -607,7 +640,7 @@ pub fn cmd_net_mode(mode: &str, proxy: Option<String>, bind: Option<String>) -> 
         return Err("proxy 模式需要提供代理地址，例如 agentlink net mode proxy --proxy http://127.0.0.1:7890".into());
     }
     config::save_config(&cfg)?;
-    println!("网络出口模式已切换为 {}（保存在配置文件中，守护进程下一次请求即生效）", mode);
+    println!("网络出口模式已切换为 {}（请执行 agentlink restart 使运行中的守护进程加载新配置）", mode);
     if mode == "proxy" {
         println!("代理地址: {}", crate::logs::redact_url(&cfg.proxy_url));
     }
@@ -637,7 +670,7 @@ pub async fn cmd_net_test() -> Result<(), String> {
         }
     }
     if !cfg.key.is_empty() {
-        match client.get(format!("{}/api/v1/agent/status?key={}", base, urlencoding::encode(&cfg.key))).send().await {
+    match client.get(format!("{}/api/v1/agent/status", base)).header("X-Agent-Key", &cfg.key).send().await {
             Ok(r) => {
                 let st = r.status();
                 let body: Value = r.json().await.unwrap_or(json!({}));
@@ -877,9 +910,15 @@ pub async fn cmd_update() -> Result<(), String> {
         .trim_start_matches('v')
         .to_string();
     println!("当前版本: v{} · 最新版本: v{}", current, if latest.is_empty() { current } else { &latest });
-    if latest.is_empty() || latest == current {
+    let version_parts = |v: &str| -> Option<Vec<u64>> {
+        v.split('.').map(|p| p.parse::<u64>().ok()).collect()
+    };
+    if latest.is_empty() || version_parts(&latest).zip(version_parts(current)).map(|(a, b)| a <= b).unwrap_or(false) {
         println!("已是最新版本，无需更新");
         return Ok(());
+    }
+    if version_parts(&latest).is_none() || version_parts(current).is_none() {
+        return Err("服务端版本号格式无效，请前往官网下载页手动更新".into());
     }
     let key = if cfg!(windows) {
         if cfg!(target_arch = "aarch64") { "windows_arm64" } else { "windows_x64" }
@@ -898,6 +937,9 @@ pub async fn cmd_update() -> Result<(), String> {
     if url.is_empty() {
         println!("发现新版本 v{}，但后台未配置当前平台下载地址，请前往官网下载页手动更新", latest);
         return Ok(());
+    }
+    if !url.starts_with("https://") {
+        return Err("下载地址必须使用 HTTPS，已取消更新".into());
     }
     println!("发现新版本 v{}，下载地址: {}", latest, url);
     let out_dir = config::home_dir().join("updates");

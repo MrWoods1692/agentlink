@@ -47,6 +47,8 @@ enum Commands {
     /// 前台运行守护进程（内部使用）
     #[command(hide = true)]
     Run,
+    #[command(hide = true)]
+    RestartWaiter { pid: u32 },
     /// 查看本地滚动日志（默认 system，可用 --type shell|acl|relay|system）
     Logs {
         #[arg(short, long)]
@@ -140,12 +142,19 @@ async fn main() {
         Commands::Start => commands::cmd_start(),
         Commands::Stop => commands::cmd_stop(),
         Commands::Restart => {
-            let _ = commands::cmd_stop();
+            if let Err(e) = commands::cmd_stop() {
+                eprintln!("错误: {}", e);
+                std::process::exit(1);
+            }
             std::thread::sleep(std::time::Duration::from_millis(600));
             commands::cmd_start()
         }
         Commands::Status => commands::cmd_status().await,
         Commands::Run => commands::cmd_run().await,
+        Commands::RestartWaiter { pid } => {
+            commands::restart_after_exit(pid);
+            Ok(())
+        }
         Commands::Logs { follow, lines, log_type } => {
             commands::cmd_logs(follow, lines, log_type);
             Ok(())
