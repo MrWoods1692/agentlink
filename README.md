@@ -79,7 +79,7 @@ scripts\cargo-msvc.bat build --release -p agentlink-server -p agentlink-cli
 PORT=8080 AGENTLINK_PUBLIC_URL=http://127.0.0.1:8080 ./target/release/agentlink-server
 ```
 
-打开 <http://127.0.0.1:8080> 即可访问官网。首次启动会自动写入演示用的中继节点、贡献者、公告与默认页面文案。
+打开 <http://127.0.0.1:8080> 即可访问官网。系统不会生成演示用户、示例中继节点、示例流量或示例公告；用户、设备、节点与公告全部来自真实注册、真实心跳和管理员发布。首次启动只初始化必要的系统配置（用户类型、站点默认配置与页面文案）。如需创建第一位管理员，请在启动前显式设置 `AGENTLINK_ADMIN_USERNAME`、`AGENTLINK_ADMIN_EMAIL`、`AGENTLINK_ADMIN_PASSWORD`（三者必须同时提供）。
 
 ### 4. 注册并生成 Device Key
 
@@ -186,8 +186,8 @@ cargo check -p agentlink-server -p agentlink-cli
 # 本地启动（自测公网入口探测时可加 AGENTLINK_ALLOW_PRIVATE_PROBE=1）
 PORT=8080 ./target/debug/agentlink-server
 
-# 端到端冒烟测试（60 项断言）
-python scripts/smoke_test.py
+# 端到端冒烟测试（60 项断言，仅在独立测试库上运行）
+AL_ADMIN_EMAIL=你测试库的管理员邮箱 AL_ADMIN_PASSWORD=对应密码 python scripts/smoke_test.py
 ```
 
 前端为原生 ES2020 + CSS 变量，无打包步骤：修改 `web/` 后刷新浏览器即可；本地管理面板源码位于 `cli/src/panel.html`，修改后重新编译 CLI 生效。
@@ -198,7 +198,7 @@ python scripts/smoke_test.py
 
 - **存储**：默认使用 SQLite（WAL、外键、参数化查询）承载业务表；设计文档中的 PostgreSQL / Redis 可作为水平扩展替换项。
 - **信令与数据面**：设备、终端与远程执行当前统一经控制面加密 WebSocket 网关转发；NAT 判断、LAN `/24` 同网段检测、单方公网入口服务端安全探测、就近 Top-3 中继推荐与拥挤度避让均已实现。跨公网 UDP 打洞（ICE/QUIC）与独立中继数据面转发为后续演进方向。
-- **生产上线**：请部署在 HTTPS 反向代理之后，设置高强度 `AGENTLINK_MASTER_KEY`，修改初始账号凭证，保持 `AGENTLINK_ALLOW_PRIVATE_PROBE` 关闭，并按需配置 SMTP 与 OAuth 回调地址。
+- **生产上线**：请部署在 HTTPS 反向代理之后，设置高强度 `AGENTLINK_MASTER_KEY`，通过 `AGENTLINK_ADMIN_*` 显式创建第一位管理员（系统没有默认账号/默认密码），保持 `AGENTLINK_ALLOW_PRIVATE_PROBE` 关闭，并按需配置 SMTP 与 OAuth 回调地址。
 
 ---
 

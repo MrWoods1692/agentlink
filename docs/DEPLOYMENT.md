@@ -80,5 +80,6 @@ sqlite3 /opt/agentlink/data/agentlink.db ".tables"
 ## 4. 管理员账号
 
 - 正式管理员：用户名 `mrcwoods`（亦可用邮箱 `mail@mrcwoods.com` 登录），角色 `superadmin`。
-- 默认脚手架管理员 `admin@agentlink.dev` 已在部署时降权并封禁，不可登录。
+- 系统不再创建默认管理员或示例数据；旧版本中脚手架管理员 `admin@agentlink.dev`、示例贡献者、示例节点/流量与示例公告会在服务启动时执行一次清理迁移后删除。
+- 新环境首次部署需显式设置 `AGENTLINK_ADMIN_USERNAME` / `AGENTLINK_ADMIN_EMAIL` / `AGENTLINK_ADMIN_PASSWORD` 创建第一位管理员；三者缺一不可，且不会覆盖已存在的账号。
 - 节点归属：首节点 Device Key 与中继节点均属于 `mrcwoods`。

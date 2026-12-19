@@ -5,7 +5,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 use std::str::FromStr;
 
-use crate::util::{new_id, now, set_setting, DEFAULT_EMAIL_WHITELIST};
+use crate::util::{new_id, now, set_setting, validate_password, DEFAULT_EMAIL_WHITELIST};
 
 pub fn hash_password(password: &str) -> String {
     let salt = SaltString::generate(&mut PwOsRng);
@@ -67,11 +67,252 @@ async fn table_empty(pool: &SqlitePool, table: &str) -> bool {
 }
 
 pub async fn seed(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
+    // Only real configuration defaults are seeded. No users, relays or announcements
+    // are fabricated; all of those must come from real registrations/heartbeats/admin actions.
     seed_user_types(pool).await?;
     seed_settings(pool).await?;
     seed_pages(pool).await?;
-    seed_users_and_relays(pool).await?;
-    seed_announcements(pool).await?;
+    // One-time migration: remove rows written by the old demo-data seeder.
+    // Runs after seed_settings so its marker does not suppress normal site defaults.
+    cleanup_legacy_demo_data(pool).await?;
+    bootstrap_admin_from_env(pool).await?;
+    Ok(())
+}
+
+const LEGACY_DEMO_EMAILS: &[&str] = &[
+    "admin@agentlink.dev",
+    "lin@proton.me",
+    "mira@outlook.com",
+    "chen@163.com",
+    "sora@gmail.com",
+    "nord@protonmail.com",
+    "ana@icloud.com",
+];
+
+const LEGACY_DEMO_NODE_NAMES: &[&str] = &[
+    "AgentLink 华北核心 · 北京",
+    "AgentLink 华东核心 · 上海",
+    "AgentLink 华南核心 · 广州",
+    "AgentLink 西南核心 · 成都",
+    "AgentLink 香港边缘",
+    "AgentLink 东京边缘",
+    "AgentLink 新加坡边缘",
+    "AgentLink 法兰克福边缘",
+    "AgentLink 美东边缘",
+    "AgentLink 悉尼边缘",
+    "AgentLink 伦敦边缘",
+    "AgentLink 圣保罗边缘",
+    "西南极客节点",
+    "江城节点",
+    "长安节点",
+    "彩云节点",
+    "Maple Relay",
+    "Southern Cross",
+    "Andes Relay",
+    "Kansai Relay",
+    "Harbin Edge",
+];
+
+const LEGACY_DEMO_ANNOUNCEMENTS: &[&str] = &[
+    "AgentLink v1.0 正式发布：全部功能免费",
+    "中继节点地图与贡献排行榜上线",
+    "安全提醒：请妥善保管 Device Key",
+];
+
+async fn delete_user_with_related(
+    pool: &SqlitePool,
+    id: &str,
+    email: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    sqlx::query("DELETE FROM announcement_reads WHERE user_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM oauth_states WHERE user_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM audit_logs WHERE actor_user_id = ? OR target_id = ?")
+        .bind(id)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    // relay_nodes.user_id has no FK; delete explicitly so traffic rows cascade.
+    sqlx::query("DELETE FROM relay_nodes WHERE user_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if let Some(email) = email {
+        sqlx::query("DELETE FROM verification_codes WHERE email = ?")
+            .bind(email)
+            .execute(pool)
+            .await?;
+        sqlx::query("DELETE FROM login_failures WHERE email = ?")
+            .bind(email)
+            .execute(pool)
+            .await?;
+    }
+    // Cascades: user_emails, device_keys, devices, sessions, oauth accounts.
+    sqlx::query("DELETE FROM users WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Remove rows created by the historical seed routine or smoke tests. Runs once per
+/// database and is idempotent; a marker in `site_settings` prevents deleting a real
+/// user who later registers with one of the old demo email addresses.
+async fn cleanup_legacy_demo_data(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
+    let done: Option<String> = sqlx::query_scalar(
+        "SELECT value_json FROM site_settings WHERE key = 'legacy_demo_data_removed'",
+    )
+    .fetch_optional(pool)
+    .await?;
+    if done.is_some() {
+        return Ok(());
+    }
+
+    for email in LEGACY_DEMO_EMAILS {
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM users WHERE primary_email = ?")
+            .bind(*email)
+            .fetch_all(pool)
+            .await?;
+        for id in ids {
+            delete_user_with_related(pool, &id, Some(email)).await?;
+        }
+    }
+
+    // Smoke-test leftovers, if any test run ever targeted this database.
+    let smoke_users: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, primary_email FROM users WHERE nickname IN ('SmokeUser', 'Smoke Tester') OR primary_email LIKE 'smoke%@gmail.com'",
+    )
+    .fetch_all(pool)
+    .await?;
+    for (id, email) in smoke_users {
+        delete_user_with_related(pool, &id, Some(&email)).await?;
+    }
+
+    // Nodes seeded without a device (official + community demo rows).
+    for name in LEGACY_DEMO_NODE_NAMES {
+        sqlx::query("DELETE FROM relay_nodes WHERE device_id IS NULL AND node_name = ?")
+            .bind(*name)
+            .execute(pool)
+            .await?;
+    }
+
+    for title in LEGACY_DEMO_ANNOUNCEMENTS {
+        sqlx::query(
+            "DELETE FROM announcement_reads WHERE announcement_id IN (SELECT id FROM announcements WHERE title = ?)",
+        )
+        .bind(*title)
+        .execute(pool)
+        .await?;
+        sqlx::query("DELETE FROM announcements WHERE title = ?")
+            .bind(*title)
+            .execute(pool)
+            .await?;
+    }
+
+    // Smoke-test relay nodes and announcements.
+    sqlx::query("DELETE FROM relay_nodes WHERE node_name = 'Smoke Test Node'")
+        .execute(pool)
+        .await?;
+    sqlx::query(
+        "DELETE FROM announcement_reads WHERE announcement_id IN (SELECT id FROM announcements WHERE title LIKE 'Smoke 公告%')",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("DELETE FROM announcements WHERE title LIKE 'Smoke 公告%'")
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM user_types WHERE code = 'smoke_type'")
+        .execute(pool)
+        .await?;
+
+    // Placeholder / smoke-test site settings.
+    sqlx::query(
+        "UPDATE site_settings SET value_json = '\"\"' WHERE key = 'admin_contact_email' AND value_json IN ('\"admin@agentlink.dev\"', '\"support@agentlink.dev\"')",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "UPDATE site_settings SET value_json = '\"面向 AI Agent 的端到端加密远程控制与分布式中继平台\"' WHERE key = 'site_tagline' AND value_json = '\"smoke tagline\"'",
+    )
+    .execute(pool)
+    .await?;
+
+    set_setting(
+        pool,
+        "legacy_demo_data_removed",
+        &Value::Bool(true),
+        false,
+        false,
+        None,
+    )
+    .await?;
+    tracing::info!("legacy demo users, relays, traffic and announcements removed");
+    Ok(())
+}
+
+/// Create the first administrator only when explicitly configured via environment.
+/// There is no built-in default account or default password.
+async fn bootstrap_admin_from_env(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
+    let username = std::env::var("AGENTLINK_ADMIN_USERNAME").unwrap_or_default();
+    let email = std::env::var("AGENTLINK_ADMIN_EMAIL").unwrap_or_default();
+    let password = std::env::var("AGENTLINK_ADMIN_PASSWORD").unwrap_or_default();
+    if username.is_empty() && email.is_empty() && password.is_empty() {
+        return Ok(());
+    }
+    if username.is_empty() || email.is_empty() || password.is_empty() {
+        return Err("AGENTLINK_ADMIN_USERNAME / AGENTLINK_ADMIN_EMAIL / AGENTLINK_ADMIN_PASSWORD must be set together".into());
+    }
+    if !email.contains('@') {
+        return Err("AGENTLINK_ADMIN_EMAIL is not a valid email address".into());
+    }
+    validate_password(&password, &email)
+        .map_err(|m| std::io::Error::new(std::io::ErrorKind::InvalidInput, m))?;
+
+    let exists: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM users WHERE primary_email = ? OR username = ? LIMIT 1",
+    )
+    .bind(&email)
+    .bind(&username)
+    .fetch_optional(pool)
+    .await?;
+    if exists.is_some() {
+        return Ok(());
+    }
+
+    let admin_type_id: i64 = sqlx::query_scalar("SELECT id FROM user_types WHERE code = 'admin'")
+        .fetch_one(pool)
+        .await?;
+    let id = new_id("usr");
+    let ts = now();
+    sqlx::query(
+        "INSERT INTO users (id, username, primary_email, password_hash, nickname, bio, role, user_type_id, status, created_at)
+         VALUES (?, ?, ?, ?, ?, '', 'superadmin', ?, 'active', ?)",
+    )
+    .bind(&id)
+    .bind(&username)
+    .bind(&email)
+    .bind(hash_password(&password))
+    .bind(&username)
+    .bind(admin_type_id)
+    .bind(&ts)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO user_emails (id, user_id, email, is_primary, verified_at, created_at) VALUES (?, ?, ?, 1, ?, ?)",
+    )
+    .bind(new_id("em"))
+    .bind(&id)
+    .bind(&email)
+    .bind(&ts)
+    .bind(&ts)
+    .execute(pool)
+    .await?;
+    tracing::info!("bootstrap superadmin created from environment: {}", username);
     Ok(())
 }
 
@@ -109,7 +350,7 @@ async fn seed_settings(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Erro
     let public_defaults: Vec<(&str, Value)> = vec![
         ("site_name", json!("AgentLink")),
         ("site_tagline", json!("面向 AI Agent 的端到端加密远程控制与分布式中继平台")),
-        ("admin_contact_email", json!("admin@agentlink.dev")),
+        ("admin_contact_email", json!("")),
         ("seo_title", json!("AgentLink — 让 Agent 安全触达每一台电脑")),
         ("seo_description", json!("AgentLink 为 AI Agent 与开发者提供跨平台、低占用、端到端加密的远程终端控制与分布式中继网络。全部功能免费，不限设备数量。")),
         ("seo_keywords", json!("AgentLink,AI Agent,远程控制,E2EE,中继网络,Rust CLI,Web Terminal")),
@@ -369,248 +610,6 @@ async fn repair_empty_page_history(pool: &SqlitePool) -> Result<(), Box<dyn std:
             .bind(&slug)
             .bind(&json)
             .bind(now())
-            .execute(pool)
-            .await?;
-        }
-    }
-    Ok(())
-}
-
-async fn seed_announcements(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
-    if !table_empty(pool, "announcements").await {
-        return Ok(());
-    }
-    let items = vec![
-        (
-            "AgentLink v1.0 正式发布：全部功能免费",
-            "欢迎使用 **AgentLink**！\n\n- 全站功能 **100% 免费**，不限制设备数量\n- 四级智能路由：局域网直连 → P2P 穿透 → 单方公网 → 就近 E2EE 中继\n- 双向 ACL 白名单锁、本地优先日志、交互式 Web Terminal\n- 公网节点可自愿贡献中继带宽，参与贡献值排行榜\n\n下载 CLI 后运行 `agentlink setup` 即可完成初始化。",
-            "release",
-            "important",
-            json!(["banner", "console"]).to_string(),
-            "published",
-            1,
-        ),
-        (
-            "中继节点地图与贡献排行榜上线",
-            "官网「中继网络」页面现已支持暗黑交互式地图：\n\n- 官方节点与社区节点区分标识\n- 实时拥挤度着色（空闲 / 适中 / 拥挤）\n- 城市级脱敏坐标与点聚合展示\n- 按区域、类型、空闲状态筛选\n\n在本地管理面板或 CLI 中开启中继贡献，即可出现在地图上。",
-            "relay",
-            "info",
-            json!(["console"]).to_string(),
-            "published",
-            0,
-        ),
-        (
-            "安全提醒：请妥善保管 Device Key",
-            "每个 Device Key 仅完整展示一次，且严格 1:1 绑定一台设备。\n\n- 请勿将 Key 提交到公开仓库或发送给不可信第三方\n- 对高敏感设备，请开启「访问控制（ACL）」白名单模式\n- 如怀疑 Key 泄露，请立即在控制台重置 Key 或解绑设备",
-            "security",
-            "info",
-            json!(["console"]).to_string(),
-            "published",
-            0,
-        ),
-    ];
-    for (title, content, cat, level, placements, status, pinned) in items {
-        sqlx::query(
-            "INSERT INTO announcements (id, title, content_md, category, level, placements_json, target_scope, is_pinned, publish_at, expire_at, status, created_by, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'all', ?, ?, NULL, ?, NULL, ?)",
-        )
-        .bind(new_id("ann"))
-        .bind(title)
-        .bind(content)
-        .bind(cat)
-        .bind(level)
-        .bind(placements)
-        .bind(pinned)
-        .bind(now())
-        .bind(status)
-        .bind(now())
-        .execute(pool)
-        .await?;
-    }
-    Ok(())
-}
-
-async fn seed_users_and_relays(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
-    if !table_empty(pool, "users").await {
-        return Ok(());
-    }
-    let admin_type_id: i64 = sqlx::query_scalar("SELECT id FROM user_types WHERE code = 'admin'")
-        .fetch_one(pool)
-        .await?;
-    let free_type_id: i64 = sqlx::query_scalar("SELECT id FROM user_types WHERE code = 'free'")
-        .fetch_one(pool)
-        .await?;
-
-    // Super admin
-    let admin_id = new_id("usr");
-    sqlx::query(
-        "INSERT INTO users (id, primary_email, password_hash, nickname, bio, role, user_type_id, status, created_at)
-         VALUES (?, ?, ?, ?, ?, 'superadmin', ?, 'active', ?)",
-    )
-    .bind(&admin_id)
-    .bind("admin@agentlink.dev")
-    .bind(hash_password("Admin@AgentLink2026!"))
-    .bind("root")
-    .bind("AgentLink 平台超级管理员")
-    .bind(admin_type_id)
-    .bind(now())
-    .execute(pool)
-    .await?;
-    sqlx::query(
-        "INSERT INTO user_emails (id, user_id, email, is_primary, verified_at, created_at) VALUES (?, ?, ?, 1, ?, ?)",
-    )
-    .bind(new_id("em"))
-    .bind(&admin_id)
-    .bind("admin@agentlink.dev")
-    .bind(now())
-    .bind(now())
-    .execute(pool)
-    .await?;
-
-    // Demo community contributors for the leaderboard / relay map
-    let demo_users: Vec<(&str, &str, &str, bool)> = vec![
-        ("lin@proton.me", "Lin", "分布式网络爱好者，成都节点维护者。", false),
-        ("mira@outlook.com", "Mira", "边缘计算 / 独立开发者。", false),
-        ("chen@163.com", "陈屿", "武汉光谷，热爱开源基础设施。", false),
-        ("sora@gmail.com", "Sora", "喜欢折腾软路由与家庭机房。", true),
-        ("nord@protonmail.com", "Nord", "Relay contributor across APAC & NA.", false),
-        ("ana@icloud.com", "Ana", "LatAm community relay volunteer.", false),
-    ];
-    let mut demo_ids = Vec::new();
-    for (email, nick, bio, hide) in &demo_users {
-        let id = new_id("usr");
-        sqlx::query(
-            "INSERT INTO users (id, primary_email, password_hash, nickname, bio, hide_on_leaderboard, role, user_type_id, status, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'user', ?, 'active', ?)",
-        )
-        .bind(&id)
-        .bind(email)
-        .bind(hash_password(&crate::util::random_token(24)))
-        .bind(nick)
-        .bind(bio)
-        .bind(if *hide { 1 } else { 0 })
-        .bind(free_type_id)
-        .bind(now())
-        .execute(pool)
-        .await?;
-        sqlx::query(
-            "INSERT INTO user_emails (id, user_id, email, is_primary, verified_at, created_at) VALUES (?, ?, ?, 1, ?, ?)",
-        )
-        .bind(new_id("em"))
-        .bind(&id)
-        .bind(email)
-        .bind(now())
-        .bind(now())
-        .execute(pool)
-        .await?;
-        demo_ids.push(id);
-    }
-
-    // Official relay nodes
-    let official = vec![
-        ("AgentLink 华北核心 · 北京", "China", "Beijing", 39.9042, 116.4074, 1000.0, 24, 0),
-        ("AgentLink 华东核心 · 上海", "China", "Shanghai", 31.2304, 121.4737, 1000.0, 46, 1),
-        ("AgentLink 华南核心 · 广州", "China", "Guangzhou", 23.1291, 113.2644, 1000.0, 31, 0),
-        ("AgentLink 西南核心 · 成都", "China", "Chengdu", 30.5728, 104.0668, 1000.0, 52, 2),
-        ("AgentLink 香港边缘", "China", "Hong Kong", 22.3193, 114.1694, 800.0, 38, 0),
-        ("AgentLink 东京边缘", "Japan", "Tokyo", 35.6762, 139.6503, 800.0, 61, 1),
-        ("AgentLink 新加坡边缘", "Singapore", "Singapore", 1.3521, 103.8198, 800.0, 44, 0),
-        ("AgentLink 法兰克福边缘", "Germany", "Frankfurt", 50.1109, 8.6821, 800.0, 27, 0),
-        ("AgentLink 美东边缘", "United States", "Ashburn", 39.0438, -77.4874, 800.0, 55, 2),
-        ("AgentLink 悉尼边缘", "Australia", "Sydney", -33.8688, 151.2093, 600.0, 33, 0),
-        ("AgentLink 伦敦边缘", "United Kingdom", "London", 51.5074, -0.1278, 600.0, 48, 1),
-        ("AgentLink 圣保罗边缘", "Brazil", "Sao Paulo", -23.5505, -46.6333, 600.0, 19, 0),
-    ];
-    for (name, country, city, lat, lng, bw, cong, _) in official {
-        let stable = 86400 * 21 + rand::random::<u32>() as i64 % 86400 * 10;
-        sqlx::query(
-            "INSERT INTO relay_nodes (id, device_id, user_id, node_name, is_official, region_country, region_city, geo_lat, geo_lng, bandwidth_limit_mbps, measured_mbps, congestion_level, region_scarcity_factor, stability_factor, stable_online_seconds, total_bytes_forwarded, last_heartbeat_at, status, created_at)
-             VALUES (?, NULL, NULL, ?, 1, ?, ?, ?, ?, ?, ?, ?, 1.0, 1.0, ?, ?, ?, 'online', ?)",
-        )
-        .bind(new_id("rel"))
-        .bind(name)
-        .bind(country)
-        .bind(city)
-        .bind(lat)
-        .bind(lng)
-        .bind(bw)
-        .bind(bw * cong as f64 / 100.0)
-        .bind(cong)
-        .bind(stable)
-        .bind((stable as f64 * 0.8) as i64)
-        .bind(now())
-        .bind(now())
-        .execute(pool)
-        .await?;
-    }
-
-    // Community relay nodes
-    let community = vec![
-        (0usize, "西南极客节点", "China", "Chengdu", 30.5728, 104.0668, 100.0, 22, 0.0),
-        (1usize, "江城节点", "China", "Wuhan", 30.5928, 114.3055, 50.0, 58, 0.0),
-        (2usize, "长安节点", "China", "Xi'an", 34.3416, 108.9398, 80.0, 35, 0.0),
-        (3usize, "彩云节点", "China", "Kunming", 25.0389, 102.7183, 30.0, 12, 0.0),
-        (4usize, "Maple Relay", "Canada", "Vancouver", 49.2827, -123.1207, 100.0, 30, 0.0),
-        (4usize, "Southern Cross", "Australia", "Sydney", -33.8688, 151.2093, 50.0, 66, 0.0),
-        (5usize, "Andes Relay", "Brazil", "Sao Paulo", -23.5505, -46.6333, 60.0, 25, 0.0),
-        (4usize, "Kansai Relay", "Japan", "Osaka", 34.6937, 135.5023, 80.0, 40, 0.0),
-        (2usize, "Harbin Edge", "China", "Harbin", 45.8038, 126.5349, 40.0, 18, 0.0),
-    ];
-    let mut rel_ids = Vec::new();
-    for (uid_idx, name, country, city, lat, lng, bw, cong, _) in community {
-        let id = new_id("rel");
-        let stable = 3600 * 30 + rand::random::<u32>() as i64 % (3600 * 40);
-        let measured = bw * cong as f64 / 100.0;
-        sqlx::query(
-            "INSERT INTO relay_nodes (id, device_id, user_id, node_name, is_official, region_country, region_city, geo_lat, geo_lng, bandwidth_limit_mbps, measured_mbps, congestion_level, region_scarcity_factor, stability_factor, stable_online_seconds, total_bytes_forwarded, last_heartbeat_at, status, created_at)
-             VALUES (?, NULL, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?)",
-        )
-        .bind(&id)
-        .bind(&demo_ids[uid_idx])
-        .bind(name)
-        .bind(country)
-        .bind(city)
-        .bind(lat)
-        .bind(lng)
-        .bind(bw)
-        .bind(measured)
-        .bind(cong)
-        .bind(1.4_f64)
-        .bind(0.9_f64)
-        .bind(stable)
-        .bind((stable as f64 * measured * 3.0) as i64)
-        .bind(now())
-        .bind(now())
-        .execute(pool)
-        .await?;
-        rel_ids.push(id);
-    }
-
-    // Historical traffic for leaderboard (last 20 days)
-    for (idx, rel_id) in rel_ids.iter().enumerate() {
-        for d in 0..20 {
-            let day = (chrono::Utc::now() - chrono::Duration::days(d)).format("%Y-%m-%d").to_string();
-            let seed = ((idx * 7919 + d as usize * 104729) % 1000) as f64 / 1000.0;
-            let base = 2.0 + seed * 9.0; // GB per day
-            let raw = (base * 1_000_000_000.0 * 1.12) as i64;
-            let self_ex = (base * 1_000_000_000.0 * 0.07) as i64;
-            let valid = raw - self_ex;
-            let scarcity = 1.2 + ((idx % 4) as f64) * 0.15;
-            let stability = 0.85 + ((idx % 3) as f64) * 0.04;
-            let score = valid as f64 * scarcity * stability;
-            sqlx::query(
-                "INSERT OR REPLACE INTO relay_traffic_daily (id, relay_node_id, stat_date, raw_bytes_forwarded, valid_bytes_forwarded, self_transfer_excluded_bytes, region_scarcity_factor, stability_factor, contribution_score, risk_adjusted)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
-            )
-            .bind(format!("rtd_{}_{}", rel_id, day))
-            .bind(rel_id)
-            .bind(&day)
-            .bind(raw)
-            .bind(valid)
-            .bind(self_ex)
-            .bind(scarcity)
-            .bind(stability)
-            .bind(score)
             .execute(pool)
             .await?;
         }

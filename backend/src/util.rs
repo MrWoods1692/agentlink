@@ -442,7 +442,7 @@ pub async fn set_setting(
 pub async fn admin_contact_email(pool: &sqlx::SqlitePool) -> String {
     match get_setting_value(pool, "admin_contact_email").await {
         Some(Value::String(s)) if !s.trim().is_empty() => s,
-        _ => "admin@agentlink.dev".to_string(),
+        _ => String::new(),
     }
 }
 

@@ -90,7 +90,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("AgentLink server listening on http://{}:{}", bind_ip, port);
     println!("\n  AgentLink server ready");
     println!("  URL:        http://{}:{}", bind_ip, port);
-    println!("  Admin:      admin@agentlink.dev / Admin@AgentLink2026!");
+    if std::env::var("AGENTLINK_ADMIN_EMAIL").is_ok() {
+        println!("  Admin:      bootstrap from AGENTLINK_ADMIN_* environment (no default account)");
+    } else {
+        println!("  Admin:      none configured; register a user then promote it, or set AGENTLINK_ADMIN_*");
+    }
     println!("  Database:   {}\n", db_path_str);
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app).await?;

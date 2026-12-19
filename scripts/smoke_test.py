@@ -13,6 +13,8 @@ import urllib.error
 import urllib.request
 
 BASE = os.environ.get("AL_BASE", "http://127.0.0.1:8080")
+ADMIN_EMAIL = os.environ.get("AL_ADMIN_EMAIL", "")
+ADMIN_PASSWORD = os.environ.get("AL_ADMIN_PASSWORD", "")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLI = os.path.join(ROOT, "target", "debug", "agentlink.exe" if os.name == "nt" else "agentlink")
 HOMES = os.path.join(ROOT, "target", "smoke-homes")
@@ -112,15 +114,22 @@ def main():
         shutil.rmtree(HOMES, ignore_errors=True)
     os.makedirs(HOMES, exist_ok=True)
 
+    check("admin credentials configured", bool(ADMIN_EMAIL and ADMIN_PASSWORD), "set AL_ADMIN_EMAIL and AL_ADMIN_PASSWORD")
+    if not (ADMIN_EMAIL and ADMIN_PASSWORD):
+        print("\nABORT: AL_ADMIN_EMAIL / AL_ADMIN_PASSWORD are required (no default admin account exists).")
+        sys.exit(1)
+
     admin = Client()
-    st, data = admin.req("POST", "/api/v1/auth/login", {"email": "admin@agentlink.dev", "password": "Admin@AgentLink2026!"})
+    st, data = admin.req("POST", "/api/v1/auth/login", {"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
     check("admin login", st == 200 and "user" in data, f"{st} {data}")
     admin.csrf = data.get("csrf_token")
 
     st, pub = admin.req("GET", "/api/v1/public/site-config")
     check("public site-config", st == 200 and pub.get("site_name") == "AgentLink", str(st))
+    original_admin_email = pub.get("admin_contact_email", "")
+    original_tagline = pub.get("site_tagline", "")
     st, stats = admin.req("GET", "/api/v1/public/stats")
-    check("public stats", st == 200 and stats.get("total_users", 0) >= 7, str(stats))
+    check("public stats", st == 200 and stats.get("total_users", 0) >= 1, str(stats))
 
     # Create key1
     st, k1 = admin.req("POST", "/api/v1/keys", {"remark": "smoke test machine"})
@@ -260,7 +269,7 @@ def main():
     st, ban = admin.req("POST", f"/api/v1/admin/users/{user_id}/ban", {"reason": "smoke test ban"})
     check("admin ban user", st == 200, f"{st} {ban}")
     st, blocked = user.req("GET", "/api/v1/auth/me")
-    check("banned user blocked with admin_email", st == 403 and blocked.get("error") == "ACCOUNT_BANNED" and blocked.get("admin_email") == "admin@agentlink.dev", f"{st} {blocked}")
+    check("banned user blocked with admin_email", st == 403 and blocked.get("error") == "ACCOUNT_BANNED" and blocked.get("admin_email") == ADMIN_EMAIL, f"{st} {blocked}")
     login_try = Client()
     st, lb2 = login_try.req("POST", "/api/v1/auth/login", {"email": test_email, "password": "Harbor!Quartz2026"})
     check("banned user login blocked", st == 403 and lb2.get("error") == "ACCOUNT_BANNED", f"{st} {lb2}")
@@ -295,7 +304,7 @@ def main():
     check("admin update settings", st == 200, f"{st} {su}")
     st, pub2 = admin.req("GET", "/api/v1/public/site-config")
     check("public settings hot updated", pub2.get("admin_contact_email") == "support@agentlink.dev", str(pub2.get("admin_contact_email")))
-    admin.req("PUT", "/api/v1/admin/settings", {"admin_contact_email": "admin@agentlink.dev", "site_tagline": "面向 AI Agent 的端到端加密远程控制与分布式中继平台"})
+    admin.req("PUT", "/api/v1/admin/settings", {"admin_contact_email": original_admin_email, "site_tagline": original_tagline})
 
     # CMS page publish & public page
     st, pg = admin.req("GET", "/api/v1/admin/pages")

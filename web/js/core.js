@@ -110,7 +110,7 @@
 
   AL.showBan = function (data) {
     data = data || {};
-    const email = data.admin_email || (AL.state.site && AL.state.site.admin_contact_email) || 'admin@agentlink.dev';
+    const email = data.admin_email || (AL.state.site && AL.state.site.admin_contact_email) || '管理员邮箱未配置';
     const existing = document.querySelector('.ban-modal');
     if (existing) existing.closest('.modal-overlay').remove();
     AL.modal(

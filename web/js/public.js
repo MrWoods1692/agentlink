@@ -83,7 +83,7 @@
       <div style="max-width:340px">
         <div class="brand" style="margin-bottom:10px">${AL.brandMark()}<span>${AL.esc(site.site_name || 'AgentLink')}</span></div>
         <p class="muted" style="font-size:12.5px;margin:0 0 8px">${AL.esc(f.description || site.site_tagline || '')}</p>
-        <p class="muted" style="font-size:12px;margin:0">联系管理员：<span class="mono">${AL.esc(site.admin_contact_email || 'admin@agentlink.dev')}</span></p>
+        ${site.admin_contact_email ? `<p class="muted" style="font-size:12px;margin:0">联系管理员：<span class="mono">${AL.esc(site.admin_contact_email)}</span></p>` : ''}
       </div>
       <div class="footer-links">${links.map((l) => `<a href="${AL.esc(l.href)}">${AL.esc(l.label)}</a>`).join('')}</div>
     </div><div class="container footer-bottom">${AL.esc(f.copyright || '© 2026 AgentLink. All rights reserved.')} · v${AL.esc(site.app_version || '1.0.0')}</div></footer>`;
