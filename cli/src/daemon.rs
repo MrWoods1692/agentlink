@@ -678,8 +678,24 @@ async fn spawn_pty(
         for a in &profile.args {
             cmd.arg(a);
         }
-        if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
-            if !home.is_empty() && std::path::Path::new(&home).is_dir() {
+        let home = std::env::var("HOME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| std::env::var("USERPROFILE").ok().filter(|s| !s.trim().is_empty()))
+            .or_else(|| {
+                std::env::var("USER").ok().filter(|u| !u.is_empty()).map(|u| {
+                    if u == "root" {
+                        "/root".to_string()
+                    } else {
+                        format!("/home/{}", u)
+                    }
+                })
+            });
+        if let Some(home) = home {
+            if std::path::Path::new(&home).is_dir() {
+                if !cfg!(windows) {
+                    cmd.env("HOME", &home);
+                }
                 cmd.cwd(home);
             }
         }
