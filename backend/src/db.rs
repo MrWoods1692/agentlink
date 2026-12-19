@@ -121,8 +121,8 @@ async fn seed_settings(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Erro
         ("download_links", json!({
             "windows_x64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-pc-windows-msvc.exe",
             "windows_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-pc-windows-msvc.exe",
-            "macos_intel": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-apple-darwin",
-            "macos_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-aarch64-apple-darwin",
+            "macos_intel": "",
+            "macos_arm64": "",
             "linux_x64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-unknown-linux-gnu",
             "linux_arm64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-aarch64-unknown-linux-gnu",
             "version": "v1.0.0"

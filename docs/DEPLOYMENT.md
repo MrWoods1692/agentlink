@@ -23,7 +23,7 @@ Cloudflare 建议配置：
 | 工作流 | 触发 | 作用 |
 | :--- | :--- | :--- |
 | `.github/workflows/ci.yml` | push / PR 到 `main` | `cargo check --workspace --locked`、前端与本地面板 JS 语法检查 |
-| `.github/workflows/release.yml` | 推送 `v*` 标签（如 `v1.0.0`） | 多平台构建 CLI（Linux x64 / arm64、macOS Intel / Apple Silicon、Windows x64），自动创建 GitHub Release 并上传二进制 |
+| `.github/workflows/release.yml` | 推送 `v*` 标签（如 `v1.0.0`） | 构建 CLI（Linux x64 / arm64、Windows x64；macOS 产物需账号开通 macOS runner 后可在矩阵中恢复 `macos-15` / `macos-15-intel`），自动创建 GitHub Release 并上传二进制 |
 | `.github/workflows/deploy.yml` | push 到 `main` 或手动触发 | 通过 SSH 登录服务器执行受限部署命令（拉取最新 `main`、构建、原子替换二进制与静态资源、重启服务） |
 
 ### 2.1 发布新版本 CLI
@@ -37,9 +37,9 @@ GitHub Release 会生成以下资产（官网「下载」页与 `site_settings.d
 
 - `agentlink-x86_64-unknown-linux-gnu`
 - `agentlink-aarch64-unknown-linux-gnu`
-- `agentlink-x86_64-apple-darwin`
-- `agentlink-aarch64-apple-darwin`
 - `agentlink-x86_64-pc-windows-msvc.exe`
+
+macOS 版本可在本地 `cargo build --release -p agentlink-cli` 构建（暂未在 CI 中发布，因当前 GitHub 账号的 macOS runner 不可用）。
 
 ### 2.2 开启自动部署（需在 GitHub 仓库配置 3 个 Secrets）
 
