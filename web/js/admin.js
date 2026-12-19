@@ -412,6 +412,23 @@
       </div>
       <button class="btn btn-sm btn-danger mt-8" data-mirror-del="${i}">${AL.icon('trash', 13)} 删除线路</button>
     </div>`).join('');
+    const DL_KEYS = [
+      'version', 'windows_installer_x64', 'windows_installer_arm64',
+      'windows_x64', 'windows_arm64', 'macos_arm64', 'macos_intel',
+      'linux_x64', 'linux_arm64',
+    ];
+    const DL_LABELS = {
+      version: '版本号（如 v1.0.1）',
+      windows_installer_x64: 'Windows 可视化安装器 · x64',
+      windows_installer_arm64: 'Windows 可视化安装器 · arm64',
+      windows_x64: 'Windows 便携版 EXE · x64（自更新使用）',
+      windows_arm64: 'Windows 便携版 EXE · arm64',
+      macos_arm64: 'macOS Apple Silicon',
+      macos_intel: 'macOS Intel',
+      linux_x64: 'Linux x86_64',
+      linux_arm64: 'Linux aarch64',
+    };
+    const dlField = (k, hint) => `<div class="field"><label>${DL_LABELS[k]}</label><input class="input mono" id="dl-${k}" value="${AL.esc(dlValue[k] || '')}" placeholder="${AL.esc(hint)}"></div>`;
     const oauthForm = (key, label, v) => `<div class="card mb-16">
       <div class="row between mb-12"><div class="section-title" style="margin:0">${label} 第三方登录参数</div><label class="switch"><input type="checkbox" id="${key}-enabled" ${v.enabled ? 'checked' : ''} ${isSuper ? '' : 'disabled'}><span class="track"></span><span>启用</span></label></div>
       ${isSuper ? '' : '<div class="alert alert-warn" style="font-size:12px">仅超级管理员可修改 OAuth 密钥与回调参数</div>'}
@@ -446,12 +463,21 @@
         </div>
         <div class="field"><label>知名邮箱域名白名单（每行或用逗号分隔）</label><textarea class="textarea" id="set-email-whitelist" rows="4">${AL.esc((g('email_whitelist', 'value', []) || []).join('\n'))}</textarea></div>
         <div class="cms-nested mt-16">
-          <div class="cms-nested-title">下载线路（可视化配置）</div>
-          <div class="muted mb-12" style="font-size:12px">Windows 安装器与网盘线路在此维护；下方 JSON 是完整配置，手工修改后会自动同步到上方表单。留空的线路不会在前台展示。</div>
-          <div class="field"><label>Windows 可视化安装器地址（x64）</label><input class="input mono" id="set-installer-x64" value="${AL.esc(dlValue.windows_installer_x64 || '')}" placeholder="https://github.com/.../AgentLink-Setup-1.0.1-x64.exe"></div>
-          <div class="field"><label>网盘 / 备用下载线路</label><div class="cms-repeat" id="mirror-rows">${mirrorRowsHtml()}</div><button class="btn btn-sm mt-8" id="mirror-add">${AL.icon('plus', 13)} 添加线路</button></div>
+          <div class="cms-nested-title">下载配置（可视化）</div>
+          <div class="muted mb-12" style="font-size:12px">所有下载地址按平台在此维护，保存后立即生效。留空的平台在官网显示「链接待配置」，留空的网盘线路不会展示。</div>
+          <div class="form-grid-2">
+            ${dlField('version', 'v1.0.1')}
+            ${dlField('windows_installer_x64', 'https://.../AgentLink-Setup-1.0.1-x64.exe')}
+            ${dlField('windows_installer_arm64', '可与 x64 安装器相同')}
+            ${dlField('windows_x64', 'https://.../agentlink-x86_64-pc-windows-msvc.exe')}
+            ${dlField('windows_arm64', 'https://...')}
+            ${dlField('macos_arm64', 'https://...')}
+            ${dlField('macos_intel', 'https://...')}
+            ${dlField('linux_x64', 'https://.../agentlink-x86_64-unknown-linux-gnu')}
+            ${dlField('linux_arm64', 'https://.../agentlink-aarch64-unknown-linux-gnu')}
+          </div>
+          <div class="field mt-12"><label>网盘 / 备用下载线路</label><div class="cms-repeat" id="mirror-rows">${mirrorRowsHtml()}</div><button class="btn btn-sm mt-8" id="mirror-add">${AL.icon('plus', 13)} 添加线路</button></div>
         </div>
-        <div class="field"><label>高级：下载地址完整 JSON</label><textarea class="textarea mono" id="set-download-links" rows="8">${AL.esc(JSON.stringify(g('download_links', 'value', {}), null, 2))}</textarea></div>
         <button class="btn btn-primary" id="save-global-settings">${AL.icon('check', 15)} 保存全站配置</button>
       </div>
       ${oauthForm('oauth-github', 'GitHub', gh)}
@@ -492,23 +518,16 @@
       mirrors.push({ label: '', url: '', note: '' });
       refreshMirrors();
     });
-    body.querySelector('#set-download-links').addEventListener('input', (e) => {
-      try {
-        const obj = JSON.parse(e.target.value || '{}');
-        body.querySelector('#set-installer-x64').value = obj.windows_installer_x64 || '';
-        mirrors = Array.isArray(obj.mirrors) ? obj.mirrors.map((m) => ({ label: m.label || '', url: m.url || '', note: m.note || '' })) : [];
-        refreshMirrors();
-      } catch (_) { /* 忽略未写完的 JSON */ }
-    });
     body.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', () => AL.copy(b.dataset.copy, b.dataset.copyMsg)));
     body.querySelector('#save-global-settings').addEventListener('click', async () => {
-      let dl;
-      try { dl = JSON.parse(body.querySelector('#set-download-links').value || '{}'); } catch (e) { AL.toast('下载地址 JSON 格式无效', 'err'); return; }
+      const dl = Object.assign({}, dlValue);
       syncMirrorFields();
+      for (const k of DL_KEYS) dl[k] = body.querySelector(`#dl-${k}`).value.trim();
+      const badUrl = DL_KEYS.find((k) => k !== 'version' && dl[k] && !/^https?:\/\//i.test(dl[k]));
+      if (badUrl) { AL.toast(`${DL_LABELS[badUrl]} 必须以 http:// 或 https:// 开头`, 'err'); return; }
       if (mirrors.some((m) => m.url && m.url.trim() && !/^https?:\/\//i.test(m.url.trim()))) {
         AL.toast('网盘链接必须以 http:// 或 https:// 开头', 'err'); return;
       }
-      dl.windows_installer_x64 = body.querySelector('#set-installer-x64').value.trim();
       dl.mirrors = mirrors
         .filter((m) => m.url && m.url.trim())
         .map((m) => ({ label: (m.label || '').trim(), url: m.url.trim(), note: (m.note || '').trim() }));
