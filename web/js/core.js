@@ -5,7 +5,7 @@
     me: null,
     csrf: null,
     unread: 0,
-    theme: localStorage.getItem('al_theme') || 'light',
+    theme: localStorage.getItem('al_theme') || 'system',
     pageCache: {},
   };
 
@@ -23,6 +23,9 @@
       globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.8 2.6 4.2 5.6 4.2 9s-1.4 6.4-4.2 9c-2.8-2.6-4.2-5.6-4.2-9S9.2 5.6 12 3z"/>',
       file: '<path d="M6 3h8l4.5 4.5V21H6z"/><path d="M14 3v5h4.5"/><path d="M9 12h6M9 16h6"/>',
       sparkles: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/>',
+      sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+      moon: '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>',
+      monitor: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
       bell: '<path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/>',
       user: '<circle cx="12" cy="8" r="4"/><path d="M4.5 21c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>',
       settings: '<circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -65,14 +68,39 @@
   };
 
   AL.theme = {
+    modes: ['light', 'dark', 'system'],
+    labels: { light: '浅色', dark: '深色', system: '跟随系统' },
+    icons: { light: 'sun', dark: 'moon', system: 'monitor' },
+    resolved() {
+      if (AL.state.theme !== 'system') return AL.state.theme;
+      return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    },
+    apply() {
+      const resolved = this.resolved();
+      document.documentElement.setAttribute('data-theme', resolved);
+      document.documentElement.dataset.themePreference = AL.state.theme;
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', resolved === 'dark' ? '#101114' : '#F5F5F7');
+    },
     init() {
-      document.documentElement.setAttribute('data-theme', AL.state.theme);
+      this.apply();
+      if (window.matchMedia) {
+        const mq = window.matchMedia('(prefers-color-scheme: dark)');
+        const onChange = () => { if (AL.state.theme === 'system') this.apply(); };
+        if (mq.addEventListener) mq.addEventListener('change', onChange);
+        else if (mq.addListener) mq.addListener(onChange);
+      }
     },
     toggle() {
-      AL.state.theme = AL.state.theme === 'dark' ? 'light' : 'dark';
+      const i = this.modes.indexOf(AL.state.theme);
+      AL.state.theme = this.modes[(i + 1) % this.modes.length];
       localStorage.setItem('al_theme', AL.state.theme);
-      document.documentElement.setAttribute('data-theme', AL.state.theme);
+      this.apply();
       if (AL.rerender) AL.rerender();
+    },
+    buttonHtml() {
+      const mode = AL.state.theme;
+      return `<button class="btn btn-icon btn-ghost" data-theme-toggle title="主题：${this.labels[mode]}（点击切换）">${AL.icon(this.icons[mode], 16)}</button>`;
     },
   };
 

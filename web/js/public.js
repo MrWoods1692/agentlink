@@ -62,7 +62,7 @@
         <a href="#/relay" data-scroll="leaderboard">排行榜</a>
       </nav>
       <div class="header-actions">
-        <button class="btn btn-icon btn-ghost" data-theme-toggle title="切换主题">${AL.icon(AL.state.theme === 'dark' ? 'sparkles' : 'zap', 16)}</button>
+        ${AL.theme.buttonHtml()}
         ${me ? `<a class="btn btn-sm btn-primary" href="#/console">进入控制台</a>` : `<a class="btn btn-sm btn-ghost hide-sm" href="#/login">登录</a><a class="btn btn-sm btn-primary" href="#/register">免费开始</a>`}
         <button class="btn btn-icon btn-ghost mobile-menu-btn" id="mobile-menu-btn">${AL.icon('menu', 18)}</button>
       </div>

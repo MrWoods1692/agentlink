@@ -42,7 +42,7 @@
           <button class="btn btn-icon btn-ghost mobile-menu-btn" id="console-menu-btn" style="display:none">${AL.icon('menu', 18)}</button>
           <div class="page-title">${AL.esc(t[0])}</div>
           <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
-            <button class="btn btn-icon btn-ghost" data-theme-toggle title="切换主题">${AL.icon(AL.state.theme === 'dark' ? 'sparkles' : 'zap', 16)}</button>
+            ${AL.theme.buttonHtml()}
             <a class="user-chip" href="#/console/security"><span class="avatar">${AL.esc((me.nickname || 'A').slice(0, 1))}</span><span class="hide-sm">${AL.esc(me.nickname || '')}</span></a>
           </div>
         </div>

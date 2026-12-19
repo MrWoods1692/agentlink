@@ -66,7 +66,7 @@
           <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
             <button class="cmd-btn" id="cmd-k-btn">${AL.icon('search', 14)}<span class="hide-sm">搜索设备 / 页面</span><kbd>Ctrl K</kbd></button>
             <a class="btn btn-icon btn-ghost" href="#/console/announcements" title="公告" style="position:relative">${AL.icon('bell', 17)}${AL.state.unread ? `<span style="position:absolute;top:1px;right:1px;width:7px;height:7px;border-radius:50%;background:var(--red)"></span>` : ''}</a>
-            <button class="btn btn-icon btn-ghost" data-theme-toggle title="切换主题">${AL.icon(AL.state.theme === 'dark' ? 'sparkles' : 'zap', 16)}</button>
+            ${AL.theme.buttonHtml()}
             <a class="user-chip" href="#/console/security">
               <span class="avatar">${me.avatar_url ? `<img src="${AL.esc(me.avatar_url)}" alt="">` : AL.esc((me.nickname || 'U').slice(0, 1))}</span>
               <span class="hide-sm">${AL.esc(me.nickname || '')}</span>
@@ -604,7 +604,7 @@
             cursorBlink: true,
             fontSize: 13,
             fontFamily: '"IBM Plex Mono", "JetBrains Mono", Consolas, monospace',
-            theme: { background: '#0E0E0C', foreground: '#F2EFE6', cursor: '#FF4B3E', selectionBackground: 'rgba(255,75,62,.35)', black: '#0E0E0C', red: '#FF4B3E', green: '#7CC79C', yellow: '#E0A23C', blue: '#7FA6D9', magenta: '#FF4B3E', cyan: '#F2EFE6', white: '#F2EFE6', brightBlack: '#8B877D', brightRed: '#FF6A5E', brightGreen: '#9AD6B4', brightYellow: '#EAC070', brightBlue: '#A9C4E8', brightMagenta: '#FF8A80', brightCyan: '#FFFFFF', brightWhite: '#FFFFFF' },
+            theme: { background: '#101114', foreground: '#F5F5F7', cursor: '#0A84FF', selectionBackground: 'rgba(10,132,255,.32)', black: '#101114', red: '#FF453A', green: '#30D158', yellow: '#FFD60A', blue: '#0A84FF', magenta: '#BF5AF2', cyan: '#64D2FF', white: '#F5F5F7', brightBlack: '#8E8E93', brightRed: '#FF6961', brightGreen: '#5DD87D', brightYellow: '#FFE082', brightBlue: '#409CFF', brightMagenta: '#D98CFF', brightCyan: '#8CE6FF', brightWhite: '#FFFFFF' },
             allowProposedApi: true,
             scrollback: 4000,
           });
