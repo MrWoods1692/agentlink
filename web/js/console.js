@@ -324,15 +324,17 @@
     const ov = AL.modal(
       `<div class="modal-head"><h3>${AL.esc(title)}</h3><button class="modal-close" data-close>×</button></div>
       <div class="alert alert-warn">${AL.icon('alert', 15)} ${AL.esc(data.notice || 'Key 仅完整展示一次，请妥善保存。平台仅保存其哈希值，丢失后只能重置。')}</div>
-      <div class="code-block" id="new-key-box" style="font-size:12.5px;word-break:break-all;user-select:all">${AL.esc(data.key)}</div>
+      <div class="code-block" id="new-key-box" title="点击复制 Key" style="font-size:12.5px;word-break:break-all;user-select:all;cursor:pointer">${AL.esc(data.key)}</div>
       <div class="row gap-8 mt-16">
         <button class="btn btn-primary grow" id="copy-new-key">${AL.icon('copy', 15)} 复制 Key</button>
         <button class="btn" data-close>我已妥善保存</button>
       </div>
-      <p class="muted mt-12" style="font-size:12px;margin-bottom:0">下一步：在目标电脑运行 <span class="mono">agentlink setup</span>，粘贴该 Key 完成 1:1 绑定。</p>`,
+      <p class="muted mt-12" style="font-size:12px;margin-bottom:0">下一步：在目标电脑运行 <span class="mono">agentlink setup</span>，粘贴该 Key 完成 1:1 绑定。Key 仅完整展示这一次，请立即复制保存。</p>`,
       { sticky: true, cls: 'new-key-modal' }
     );
-    ov.querySelector('#copy-new-key').addEventListener('click', () => AL.copy(data.key, 'Key 已复制'));
+    const copyKey = () => AL.copy(data.key, 'Key 已复制');
+    ov.querySelector('#copy-new-key').addEventListener('click', copyKey);
+    ov.querySelector('#new-key-box').addEventListener('click', copyKey);
   }
 
   function openCreateKeyModal() {
@@ -349,10 +351,11 @@
         const remark = ov.querySelector('#new-key-remark').value.trim();
         const data = await AL.api('/api/v1/keys', { method: 'POST', body: { remark } });
         ov.remove();
-        showPlainKeyModal(data, 'Key 生成成功');
         AL.consoleKeys = null; AL._keysAt = 0;
         const hash = location.hash;
         if (hash.startsWith('#/console')) AL.rerender();
+        // rerender() → route() → AL.closeModal() 会清空所有弹窗，必须在其之后展示 Key
+        showPlainKeyModal(data, 'Key 生成成功');
       } catch (e) {
         AL.toast(e.message, 'err');
         btn.disabled = false; btn.textContent = '生成 Key';
@@ -391,8 +394,9 @@
       try {
         const data = await AL.api(`/api/v1/keys/${k.id}/reset`, { method: 'POST' });
         ov.remove();
-        showPlainKeyModal(data, 'Key 已重置');
         AL.consoleKeys = null; AL._keysAt = 0; AL.rerender();
+        // 同上：rerender 会清空弹窗，Key 展示弹窗必须最后弹出
+        showPlainKeyModal(data, 'Key 已重置');
       } catch (e) { AL.toast(e.message, 'err'); }
     });
   }
