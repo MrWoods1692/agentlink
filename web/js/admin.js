@@ -531,13 +531,147 @@
   // ---------------------------------------------------------------------------
   // Page CMS
   // ---------------------------------------------------------------------------
+  const CMS_SECTION_LABELS = {
+    'home.hero': '首页 · 首屏', 'home.bento': '首页 · 核心能力', 'home.routing': '首页 · 智能路由',
+    'home.pricing': '首页 · 定价', 'home.faq': '首页 · 常见问题', 'home.footer': '首页 · 页脚',
+    'download.download': '下载页', 'relay.intro': '中继页 · 介绍与规则',
+    'auth.login': '登录页', 'auth.register': '注册页',
+    'legal.terms': '用户协议', 'legal.privacy': '隐私政策', 'legal.rules': '使用规范',
+  };
+  const CMS_FIELD_LABELS = {
+    badge: '徽标文案', title: '标题', subtitle: '副标题', description: '描述', primary_cta: '主按钮文案',
+    secondary_cta: '次按钮文案', stats: '统计指标', items: '卡片列表', steps: '步骤列表', rules: '规则列表',
+    links: '链接列表', commands: '命令示例', features: '权益列表', icon: '图标', accent: '强调色',
+    desc: '描述', key: '标识', latency: '延迟参考', color: '颜色', price: '价格', price_note: '价格说明',
+    cta: '按钮文案', q: '问题', a: '回答', label: '名称', href: '链接地址', cmd: '命令',
+    sha256_note: '校验说明', updated: '更新日期', body_md: '正文（Markdown）',
+    password_hint: '密码规则提示', banned_template: '封禁提示模板', copyright: '版权信息',
+  };
+  const CMS_ICONS = ['rust', 'terminal', 'lock', 'log', 'monitor', 'globe'];
+  const CMS_ACCENTS = ['cyan', 'indigo', 'emerald', 'amber', 'sky', 'rose'];
+  const CMS_FIELDS = {
+    icon: { type: 'select', options: CMS_ICONS },
+    accent: { type: 'select', options: CMS_ACCENTS },
+    color: { type: 'color' },
+    body_md: { type: 'markdown' },
+    desc: { type: 'textarea' }, a: { type: 'textarea' }, sha256_note: { type: 'textarea' },
+    password_hint: { type: 'textarea' }, banned_template: { type: 'textarea' },
+    subtitle: { type: 'textarea' }, description: { type: 'textarea' },
+  };
+
+  function cmsClone(v) { return JSON.parse(JSON.stringify(v)); }
+  function cmsGetPath(obj, path) {
+    return String(path).split('.').reduce((o, k) => (o == null ? o : o[/^\d+$/.test(k) ? Number(k) : k]), obj);
+  }
+  function cmsSetPath(obj, path, value) {
+    const parts = String(path).split('.');
+    let cur = obj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const k = /^\d+$/.test(parts[i]) ? Number(parts[i]) : parts[i];
+      if (cur[k] == null || typeof cur[k] !== 'object') cur[k] = /^\d+$/.test(parts[i + 1]) ? [] : {};
+      cur = cur[k];
+    }
+    const last = parts[parts.length - 1];
+    cur[/^\d+$/.test(last) ? Number(last) : last] = value;
+  }
+  function cmsDeletePath(obj, path) {
+    const parts = String(path).split('.');
+    const last = parts.pop();
+    const arr = cmsGetPath(obj, parts.join('.'));
+    if (Array.isArray(arr) && /^\d+$/.test(last)) arr.splice(Number(last), 1);
+  }
+  function cmsInferType(key, value) {
+    if (typeof value === 'boolean') return 'boolean';
+    if (typeof value === 'number') return 'number';
+    if (Array.isArray(value)) return value.length && value[0] && typeof value[0] === 'object' ? 'objectList' : 'list';
+    if (value && typeof value === 'object') return 'object';
+    if (typeof value === 'string' && value.length > 100) return 'textarea';
+    return 'text';
+  }
+  function cmsField(label, control, hint) {
+    return `<div class="field"><label>${AL.esc(label)}</label>${control}${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
+  }
+  function cmsFieldHtml(key, value, path, def) {
+    def = Object.assign({}, CMS_FIELDS[key] || {}, def || {});
+    const type = def.type || cmsInferType(key, value);
+    const label = def.label || CMS_FIELD_LABELS[key] || key;
+    const attr = `data-cms-path="${AL.esc(path)}"`;
+    if (type === 'boolean') {
+      return `<label class="switch cms-switch"><input type="checkbox" ${attr} data-cms-type="boolean" ${value ? 'checked' : ''}><span class="track"></span><span>${AL.esc(label)}</span></label>`;
+    }
+    if (type === 'select') {
+      const opts = (def.options || []).map((o) => `<option value="${AL.esc(o)}" ${o === value ? 'selected' : ''}>${AL.esc(o)}</option>`).join('');
+      return cmsField(label, `<select class="select" ${attr} data-cms-type="string">${opts}</select>`);
+    }
+    if (type === 'color') {
+      const hex = /^#[0-9a-f]{6}$/i.test(String(value || '')) ? value : '#E1261C';
+      return cmsField(label, `<div class="row gap-8 cms-color-pair"><input type="color" ${attr} data-cms-type="string" value="${hex}" style="width:42px;padding:2px;height:34px"><input class="input mono" ${attr} data-cms-type="string" data-cms-color="1" value="${AL.esc(value || hex)}"></div>`);
+    }
+    if (type === 'number') {
+      return cmsField(label, `<input class="input mono" type="number" ${attr} data-cms-type="number" value="${AL.esc(value == null ? 0 : value)}">`);
+    }
+    if (type === 'textarea' || type === 'markdown') {
+      const rows = type === 'markdown' ? 10 : 4;
+      return cmsField(label, `<textarea class="textarea" rows="${rows}" ${attr} data-cms-type="string">${AL.esc(value == null ? '' : value)}</textarea>`);
+    }
+    if (type === 'list') {
+      const rows = (value || []).map((v, i) => `<div class="row gap-8 mb-8"><span class="mono muted" style="width:26px">${i + 1}</span><input class="input grow" data-cms-path="${AL.esc(`${path}.${i}`)}" data-cms-type="string" value="${AL.esc(v)}"><button class="btn btn-sm btn-danger" data-cms-del="${AL.esc(`${path}.${i}`)}" title="删除">${AL.icon('trash', 13)}</button></div>`).join('');
+      return cmsField(label, `<div class="cms-repeat">${rows}<button class="btn btn-sm" data-cms-add="${AL.esc(path)}" data-cms-kind="string">${AL.icon('plus', 13)} 添加一项</button></div>`);
+    }
+    if (type === 'objectList') {
+      const sample = (value || [])[0] || (def.item || { title: '', desc: '' });
+      const keys = def.fields ? Object.keys(def.fields) : Object.keys(sample);
+      const items = (value || []).map((item, i) => {
+        const fields = keys.map((k) => cmsFieldHtml(k, (item || {})[k], `${path}.${i}.${k}`, def.fields && def.fields[k])).join('');
+        return `<div class="cms-repeat-item"><div class="row between mb-8"><span class="mono muted">#${i + 1}</span><button class="btn btn-sm btn-danger" data-cms-del="${AL.esc(`${path}.${i}`)}" title="删除此条">${AL.icon('trash', 13)}</button></div><div class="cms-field-grid">${fields}</div></div>`;
+      }).join('');
+      return cmsField(label, `<div class="cms-repeat">${items}<button class="btn btn-sm" data-cms-add="${AL.esc(path)}" data-cms-kind="object">${AL.icon('plus', 13)} 添加一条</button></div>`);
+    }
+    if (type === 'object') {
+      const keys = def.fields ? Object.keys(def.fields) : Object.keys(value || {});
+      const fields = keys.map((k) => cmsFieldHtml(k, (value || {})[k], `${path}.${k}`, def.fields && def.fields[k])).join('');
+      return `<div class="cms-nested"><div class="cms-nested-title">${AL.esc(label)}</div><div class="cms-field-grid">${fields}</div></div>`;
+    }
+    return cmsField(label, `<input class="input" ${attr} data-cms-type="string" value="${AL.esc(value == null ? '' : value)}">`);
+  }
+  function cmsPreviewRow(item) {
+    if (!item || typeof item !== 'object') return '';
+    const head = item.title || item.label || item.q || item.key || '';
+    const body = item.desc || item.a || item.cmd || item.href || item.latency || '';
+    return `<div class="cms-preview-row"><b>${AL.esc(String(head))}</b>${body ? `<span>${AL.esc(String(body))}</span>` : ''}</div>`;
+  }
+  function cmsPreviewHtml(sectionValue) {
+    const v = sectionValue;
+    if (!v || typeof v !== 'object') return `<pre class="mono" style="white-space:pre-wrap">${AL.esc(JSON.stringify(v, null, 2))}</pre>`;
+    const out = [];
+    if (v.badge) out.push(`<div class="cms-preview-badge">${AL.esc(v.badge)}</div>`);
+    if (v.title) out.push(`<h3 class="cms-preview-title">${AL.esc(v.title)}</h3>`);
+    if (v.subtitle || v.description || v.price_note) out.push(`<p class="cms-preview-sub">${AL.esc(v.subtitle || v.description || v.price_note)}</p>`);
+    if (v.price) out.push(`<div class="cms-preview-price">${AL.esc(v.price)}</div>`);
+    if (Array.isArray(v.stats) && v.stats.length) out.push(`<div class="cms-preview-stats">${v.stats.map((s) => `<span>${AL.esc(s)}</span>`).join('')}</div>`);
+    ['items', 'steps', 'rules', 'links', 'commands'].forEach((k) => {
+      if (Array.isArray(v[k]) && v[k].length) out.push(`<div class="cms-preview-label">${AL.esc(CMS_FIELD_LABELS[k] || k)}</div>${v[k].map(cmsPreviewRow).join('')}`);
+    });
+    if (Array.isArray(v.features) && v.features.length) out.push(`<div class="cms-preview-label">权益列表</div>${v.features.map((s) => `<div class="cms-preview-row"><span>${AL.esc(s)}</span></div>`).join('')}`);
+    if (v.body_md) out.push(`<div class="cms-preview-label">正文预览</div><p class="cms-preview-sub">${AL.esc(String(v.body_md).slice(0, 600))}${String(v.body_md).length > 600 ? '…' : ''}</p>`);
+    return out.join('') || '<div class="muted" style="font-size:12px">此区块暂无可预览内容</div>';
+  }
+
   async function renderPages(body, root) {
     let data = await AL.api('/api/v1/admin/pages');
     const pages = data.pages || {};
     let slug = 'home';
-    const render = () => {
+    let mode = 'visual';
+    let activeSection = '';
+    let working = {};
+
+    const render = (keepWorking) => {
       const p = pages[slug];
       const sections = (p && (p.draft || p.published)) || {};
+      if (!keepWorking) working = cmsClone(sections);
+      const keys = Object.keys(sections);
+      if (!keys.includes(activeSection)) activeSection = keys[0] || '';
+      const previewLink = { home: '#/', download: '#/download', relay: '#/relay', legal: '#/legal/terms', auth: '#/login' }[slug] || '#/';
       body.innerHTML = `
         <div class="card tight mb-16">
           <div class="row gap-12 wrap">
@@ -546,6 +680,7 @@
             <span class="badge badge-cyan">当前发布版本 v${p ? p.version : 1}</span>
             ${p && p.draft ? '<span class="badge badge-amber">存在未发布草稿</span>' : ''}
             <span class="muted" style="font-size:12px">更新于 ${p ? AL.fmtTime(p.updated_at) : '-'}</span>
+            <div class="seg" id="cms-mode"><button data-mode="visual" class="${mode === 'visual' ? 'active' : ''}">可视化</button><button data-mode="json" class="${mode === 'json' ? 'active' : ''}">高级 JSON</button></div>
             <div style="margin-left:auto" class="row gap-8">
               <button class="btn btn-sm" id="cms-reload">${AL.icon('refresh', 13)} 重新加载</button>
               <button class="btn btn-sm" id="cms-save">保存草稿</button>
@@ -553,61 +688,119 @@
             </div>
           </div>
         </div>
-        <div style="display:grid;grid-template-columns:1.4fr .6fr;gap:18px" class="cms-grid">
-          <div class="card">
-            <div class="row between mb-8"><div class="section-title" style="margin:0">区块配置 JSON（${Object.keys(sections).length} 个区块）</div><button class="btn btn-sm" id="cms-format">格式化</button></div>
-            <div class="muted mb-12" style="font-size:12px">字段由前端按区块渲染；公告/法律 Markdown 渲染前会转义 HTML，富文本入库与渲染双重消毒。修改后先「保存草稿」，再「发布上线」。</div>
-            <textarea class="textarea" id="cms-json" rows="26" spellcheck="false">${AL.esc(JSON.stringify(sections, null, 2))}</textarea>
+        <div id="cms-visual" ${mode === 'visual' ? '' : 'hidden'}>
+          <div class="cms-visual">
+            <aside class="cms-sections"><div class="cms-pane-title">页面区块</div><div class="cms-section-list">${keys.map((k) => `<button class="cms-section-btn ${k === activeSection ? 'active' : ''}" data-cms-section="${AL.esc(k)}"><span class="mono">${AL.esc(k)}</span><small>${AL.esc(CMS_SECTION_LABELS[`${slug}.${k}`] || '自定义区块')}</small></button>`).join('') || '<span class="muted" style="font-size:12px">暂无区块</span>'}</div></aside>
+            <div class="cms-editor" id="cms-editor"></div>
+            <aside class="cms-preview"><div class="cms-pane-title">结构预览 · <span id="cms-preview-key">${AL.esc(activeSection)}</span></div><div id="cms-preview-body"></div><div class="cms-preview-foot"><a class="btn btn-sm btn-block" href="${previewLink}" target="_blank">打开线上页面 ${AL.icon('globe', 13)}</a></div></aside>
           </div>
-          <div>
-            <div class="card mb-16">
-              <div class="section-title">预览与说明</div>
-              <div class="muted" style="font-size:12.5px;line-height:1.8">保存草稿不会影响线上展示；点击发布后生成新版本号并刷新 <span class="mono">config_version</span> 缓存，前端携带版本号增量拉取。</div>
-              <div class="row gap-8 wrap mt-12">
-                ${slug === 'home' ? '<a class="btn btn-sm" href="#/" target="_blank">预览首页</a>' : ''}
-                ${slug === 'download' ? '<a class="btn btn-sm" href="#/download" target="_blank">预览下载页</a>' : ''}
-                ${slug === 'relay' ? '<a class="btn btn-sm" href="#/relay" target="_blank">预览中继页</a>' : ''}
-                ${slug === 'legal' ? '<a class="btn btn-sm" href="#/legal/terms" target="_blank">预览法律页</a>' : ''}
-                ${slug === 'auth' ? '<a class="btn btn-sm" href="#/login" target="_blank">预览登录页</a>' : ''}
-              </div>
-            </div>
-            <div class="card">
-              <div class="section-title">历史版本与回滚</div>
-              ${(p && p.history || []).length ? (p.history || []).map((h) => `<div class="row between" style="padding:7px 0;border-bottom:1px solid var(--border);font-size:12px"><div><span class="mono">v${h.version}</span><div class="muted" style="font-size:11px">${AL.fmtTime(h.published_at)}</div></div><button class="btn btn-sm" data-cms-rollback="${h.version}">回滚到此版本</button></div>`).join('') : '<span class="muted" style="font-size:12.5px">暂无历史版本</span>'}
-            </div>
-          </div>
+        </div>
+        <div class="card" id="cms-json-view" ${mode === 'json' ? '' : 'hidden'}>
+          <div class="row between mb-8"><div class="section-title" style="margin:0">高级 JSON 编辑</div><button class="btn btn-sm" id="cms-format">格式化</button></div>
+          <div class="muted mb-12" style="font-size:12px">可直接编辑完整区块 JSON；切换回「可视化」或保存时会校验格式。富文本在入库与渲染时均做消毒。</div>
+          <textarea class="textarea" id="cms-json" rows="26" spellcheck="false">${AL.esc(JSON.stringify(working, null, 2))}</textarea>
+        </div>
+        <div class="card mt-16">
+          <div class="section-title">历史版本与回滚</div>
+          ${(p && p.history || []).length ? (p.history || []).map((h) => `<div class="row between" style="padding:7px 0;border-bottom:1px solid var(--border);font-size:12px"><div><span class="mono">v${h.version}</span><div class="muted" style="font-size:11px">${AL.fmtTime(h.published_at)}</div></div><button class="btn btn-sm" data-cms-rollback="${h.version}">回滚到此版本</button></div>`).join('') : '<span class="muted" style="font-size:12.5px">暂无历史版本</span>'}
         </div>`;
-      const g = body.querySelector('.cms-grid');
-      if (g && window.innerWidth <= 1024) g.style.gridTemplateColumns = '1fr';
-      body.querySelector('#cms-slug').addEventListener('change', (e) => { slug = e.target.value; render(); });
-      body.querySelector('#cms-reload').addEventListener('click', async () => { data = await AL.api('/api/v1/admin/pages'); Object.assign(pages, data.pages); render(); });
-      body.querySelector('#cms-format').addEventListener('click', () => {
-        try { body.querySelector('#cms-json').value = JSON.stringify(JSON.parse(body.querySelector('#cms-json').value), null, 2); } catch (e) { AL.toast('JSON 格式无效: ' + e.message, 'err'); }
-      });
-      const parseSections = () => {
-        try {
-          const obj = JSON.parse(body.querySelector('#cms-json').value);
-          if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('必须为 JSON 对象');
-          return obj;
-        } catch (e) { AL.toast('JSON 解析失败：' + e.message, 'err'); return null; }
+
+      const editor = body.querySelector('#cms-editor');
+      const previewBody = body.querySelector('#cms-preview-body');
+      const renderEditor = () => {
+        const val = working[activeSection];
+        const keys = val && typeof val === 'object' ? Object.keys(val) : [];
+        editor.innerHTML = `
+          <div class="row between mb-12"><div><div class="section-title" style="margin:0">${AL.esc(CMS_SECTION_LABELS[`${slug}.${activeSection}`] || activeSection)}</div><div class="muted mono" style="font-size:11.5px">${AL.esc(activeSection)} · ${keys.length} 个字段</div></div><span class="badge badge-gray">${AL.esc(activeSection)}</span></div>
+          <div class="cms-field-grid">${keys.map((k) => cmsFieldHtml(k, val[k], `${activeSection}.${k}`)).join('') || '<span class="muted" style="font-size:12.5px">该区块为空对象</span>'}</div>`;
+        previewBody.innerHTML = cmsPreviewHtml(val);
+        body.querySelector('#cms-preview-key').textContent = activeSection;
       };
+      const onEdit = (e) => {
+        const el = e.target.closest('[data-cms-path]');
+        if (!el) return;
+        let value = el.dataset.cmsType === 'boolean' ? el.checked : el.dataset.cmsType === 'number' ? Number(el.value || 0) : el.value;
+        if (el.matches('input[type=color]')) {
+          const text = el.parentElement.querySelector('[data-cms-color]');
+          if (text) text.value = value;
+        } else if (el.hasAttribute('data-cms-color') && /^#[0-9a-f]{6}$/i.test(el.value)) {
+          const picker = el.parentElement.querySelector('input[type=color]');
+          if (picker) picker.value = el.value;
+        }
+        cmsSetPath(working, el.dataset.cmsPath, value);
+        previewBody.innerHTML = cmsPreviewHtml(working[activeSection]);
+      };
+      editor.addEventListener('input', onEdit);
+      editor.addEventListener('change', onEdit);
+      editor.addEventListener('click', (e) => {
+        const add = e.target.closest('[data-cms-add]');
+        if (add) {
+          const path = add.dataset.cmsAdd;
+          const arr = cmsGetPath(working, path);
+          if (!Array.isArray(arr)) return;
+          arr.push(add.dataset.cmsKind === 'object' ? cmsClone(arr[0] || { title: '', desc: '' }) : '');
+          renderEditor();
+          return;
+        }
+        const del = e.target.closest('[data-cms-del]');
+        if (del) { cmsDeletePath(working, del.dataset.cmsDel); renderEditor(); }
+      });
+
+      body.querySelectorAll('[data-cms-section]').forEach((b) => b.addEventListener('click', () => {
+        activeSection = b.dataset.cmsSection;
+        body.querySelectorAll('[data-cms-section]').forEach((x) => x.classList.toggle('active', x === b));
+        renderEditor();
+      }));
+      const collect = () => {
+        if (mode === 'json') {
+          try {
+            const obj = JSON.parse(body.querySelector('#cms-json').value);
+            if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('必须为 JSON 对象');
+            working = obj;
+          } catch (err) { AL.toast('JSON 解析失败：' + err.message, 'err'); return null; }
+        }
+        return working;
+      };
+      body.querySelectorAll('#cms-mode button').forEach((b) => b.addEventListener('click', () => {
+        const next = b.dataset.mode;
+        if (next === mode) return;
+        if (next === 'visual') {
+          try {
+            const obj = JSON.parse(body.querySelector('#cms-json').value);
+            if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('必须为 JSON 对象');
+            working = obj;
+            activeSection = Object.keys(working)[0] || '';
+          } catch (err) { AL.toast('JSON 解析失败：' + err.message, 'err'); return; }
+        } else {
+          body.querySelector('#cms-json').value = JSON.stringify(working, null, 2);
+        }
+        mode = next;
+        render(true);
+      }));
+      body.querySelector('#cms-format').addEventListener('click', () => {
+        try { body.querySelector('#cms-json').value = JSON.stringify(JSON.parse(body.querySelector('#cms-json').value), null, 2); } catch (err) { AL.toast('JSON 格式无效: ' + err.message, 'err'); }
+      });
+      body.querySelector('#cms-slug').addEventListener('change', (e) => { slug = e.target.value; activeSection = ''; render(); });
+      body.querySelector('#cms-reload').addEventListener('click', async () => {
+        data = await AL.api('/api/v1/admin/pages'); Object.assign(pages, data.pages); render();
+      });
       body.querySelector('#cms-save').addEventListener('click', async () => {
-        const sec = parseSections(); if (!sec) return;
+        const sec = collect(); if (!sec) return;
         try {
           await AL.api(`/api/v1/admin/pages/${slug}`, { method: 'PUT', body: { sections: sec } });
           AL.toast('草稿已保存（尚未影响线上）');
           data = await AL.api('/api/v1/admin/pages'); Object.assign(pages, data.pages); render();
-        } catch (e) { AL.toast(e.message, 'err'); }
+        } catch (err) { AL.toast(err.message, 'err'); }
       });
       body.querySelector('#cms-publish').addEventListener('click', async () => {
-        const sec = parseSections(); if (!sec) return;
+        const sec = collect(); if (!sec) return;
         try {
           await AL.api(`/api/v1/admin/pages/${slug}`, { method: 'PUT', body: { sections: sec } });
           const res = await AL.api(`/api/v1/admin/pages/${slug}/publish`, { method: 'POST' });
           AL.toast(`已发布上线 v${res.version}，页面缓存已刷新`);
           AL.state.pageCache = {};
           data = await AL.api('/api/v1/admin/pages'); Object.assign(pages, data.pages); render();
-        } catch (e) { AL.toast(e.message, 'err'); }
+        } catch (err) { AL.toast(err.message, 'err'); }
       });
       body.querySelectorAll('[data-cms-rollback]').forEach((b) => b.addEventListener('click', async () => {
         try {
@@ -615,8 +808,9 @@
           AL.toast(`已回滚并发布为 v${res.version}`);
           AL.state.pageCache = {};
           data = await AL.api('/api/v1/admin/pages'); Object.assign(pages, data.pages); render();
-        } catch (e) { AL.toast(e.message, 'err'); }
+        } catch (err) { AL.toast(err.message, 'err'); }
       }));
+      renderEditor();
     };
     render();
   }

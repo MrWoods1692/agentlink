@@ -217,33 +217,40 @@ AGENTLINK_ADMIN_PASSWORD='你的强密码'
 
 ## 7. 页面 CMS
 
-进入「管理后台 → 页面 CMS」。用于在不发版的情况下修改官网各页面文案与配置。
+进入「管理后台 → 页面 CMS」。用于在不发版的情况下可视化修改官网各页面的文案与配置。
 
 - 页面 slug：`home`、`download`、`relay`、`auth`、`legal`（历史数据中若存在其他 slug 也会列出）。
 - 每个页面的内容是一个 JSON 对象：键为区块名（如 `home` 包含 `hero / bento / routing / pricing / faq / footer`；`download` 包含 `download`；`relay` 包含 `intro`；`auth` 包含 `login / register`；`legal` 包含 `terms / privacy / rules`），值为该区块的配置对象。
 - 右上角显示当前线上版本号（`vN`）、最后更新时间，以及是否存在未发布草稿。
 
+**可视化编辑界面：**
+
+1. **左侧「页面区块」**：列出当前页面的所有区块，点击即可切换编辑对象。
+2. **中间编辑区**：按字段类型自动生成表单——文本框、多行文本、Markdown 正文、下拉选项、颜色选择、字符串列表、可增删的对象卡片列表（如能力卡片、路由步骤、FAQ、链接、命令示例）。增删条目后即时重排，无需手写 JSON。
+3. **右侧「结构预览」**：随输入实时更新，显示当前区块的标题、副标题、统计标签、卡片/步骤/FAQ 条目和 Markdown 正文摘要；下方提供线上页面预览入口。
+4. **「高级 JSON」切换**：保留完整 JSON 编辑视图，可切换回可视化；中间表单的修改会同步到 JSON，JSON 改动在切回或保存时校验。
+
 **编辑流程：**
 
-1. 选择页面，编辑右侧 JSON 文本区；可点击「格式化」自动缩进校验。
+1. 选择页面与区块，在中间表单中直接修改字段；列表项可点「添加一条 / 添加一项」或右侧垃圾桶按钮增删。
 2. 点击「保存草稿」：写入草稿，**线上不生效**。
 3. 点击「发布上线」：先隐式保存当前编辑内容，再生成新版本号并替换线上内容，同时记录到页面历史；公开接口立即返回新内容。
-4. 在右下角「历史版本与回滚」中点击某版本的「回滚到此版本」：以该历史版本的内容生成一个**新的**发布版本（例如 v5 回滚到 v2 的内容会生成 v6），不会破坏历史记录。
-5. 右侧提供各页面的预览入口；可点击「重新加载」丢弃本地未保存修改。
+4. 在下方「历史版本与回滚」中点击某版本的「回滚到此版本」：以该历史版本的内容生成一个**新的**发布版本（例如 v5 回滚到 v2 的内容会生成 v6），不会破坏历史记录。
+5. 点击「重新加载」丢弃本地未保存修改；移动端三栏自动堆叠，区块切换为横向标签。
 
 **安全说明**：页面 JSON 中如出现 `<script`、`javascript:`、`onerror=`、`onload=` 等危险片段，服务端会转义相关尖括号；前端渲染页面配置时始终按纯文本转义，公告与法律页 Markdown 也经过转义后渲染。
 
 **常见字段格式参考：**
 
-- `home.hero`：`badge`、`title`、`subtitle`、`primary_cta`、`secondary_cta`、`stats`（4 个统计项标签数组）。
-- `home.bento.items[]`：`icon`（`rust|terminal|lock|log|monitor|globe`）、`title`、`desc`、`accent`（`cyan|indigo|emerald|amber|sky|rose`）。
-- `home.routing.steps[]`：`key`、`title`、`desc`、`latency`、`color`。
+- `home.hero`：`badge`、`title`、`subtitle`、`primary_cta`、`secondary_cta`、`stats`（统计项标签数组，可视化中逐项增删）。
+- `home.bento.items[]`：`icon`（下拉：`rust|terminal|lock|log|monitor|globe`）、`title`、`desc`、`accent`（下拉：`cyan|indigo|emerald|amber|sky|rose`）。
+- `home.routing.steps[]`：`key`、`title`、`desc`、`latency`、`color`（颜色选择器 + 十六进制输入同步）。
 - `home.pricing`：`title`、`price`、`price_note`、`subtitle`、`features[]`、`cta`。
 - `home.faq.items[]`：`q`、`a`。
 - `home.footer`：`copyright`、`description`、`links[{label,href}]`。
 - `download.download`：`title`、`subtitle`、`steps[]`、`sha256_note`、`commands[{label,cmd}]`。
 - `relay.intro`：`title`、`subtitle`、`rules[{title,desc}]`。
-- `legal.{terms,privacy,rules}`：`title`、`updated`、`body_md`（Markdown 正文）。
+- `legal.{terms,privacy,rules}`：`title`、`updated`、`body_md`（Markdown 正文，大文本域编辑）。
 
 ---
 
