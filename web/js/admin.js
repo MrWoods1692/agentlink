@@ -98,13 +98,12 @@
             const x = 12 + i * 62;
             const rawH = Math.max(2, (Number(t.raw_bytes || 0) / maxValid) * 130);
             return `<g>
-              <rect x="${x}" y="${150 - rawH}" width="22" height="${rawH}" rx="4" fill="rgba(99,102,241,.28)"/>
-              <rect x="${x + 8}" y="${162 - h}" width="22" height="${h}" rx="4" fill="url(#barg)"/>
+              <rect x="${x}" y="${150 - rawH}" width="22" height="${rawH}" fill="var(--panel-3)"/>
+              <rect x="${x + 8}" y="${162 - h}" width="22" height="${h}" fill="var(--accent)"/>
               <text x="${x + 11}" y="178" font-size="9" fill="var(--muted)" text-anchor="middle" font-family="monospace">${AL.esc((t.date || '').slice(5))}</text>
-              <text x="${x + 19}" y="${148 - h - 5}" font-size="9" fill="#67E8F9" text-anchor="middle" font-family="monospace">${(Number(t.valid_bytes || 0) / 1e9).toFixed(1)}G</text>
+              <text x="${x + 19}" y="${148 - h - 5}" font-size="9" fill="var(--text)" text-anchor="middle" font-family="ui-monospace, monospace">${(Number(t.valid_bytes || 0) / 1e9).toFixed(1)}G</text>
             </g>`;
           }).join('')}
-          <defs><linearGradient id="barg" x1="0" y1="1" x2="0" y2="0"><stop stop-color="#6366F1"/><stop offset="1" stop-color="#22D3EE"/></linearGradient></defs>
         </svg>`
       : '<div class="muted center" style="padding:36px">暂无流量数据</div>';
     body.innerHTML = `
@@ -116,7 +115,7 @@
       </div>
       <div style="display:grid;grid-template-columns:1.3fr .7fr;gap:18px" class="adm-ov-grid">
         <div class="card">
-          <div class="row between mb-12"><div class="section-title" style="margin:0">近 14 天转发流量趋势</div><div class="legend" style="margin:0"><span><i style="background:#22D3EE"></i>有效转发</span><span><i style="background:rgba(99,102,241,.5)"></i>原始流量</span></div></div>
+          <div class="row between mb-12"><div class="section-title" style="margin:0">近 14 天转发流量趋势</div><div class="legend" style="margin:0"><span><i style="background:var(--accent)"></i>有效转发</span><span><i style="background:var(--panel-3)"></i>原始流量</span></div></div>
           <div class="chart-box">${chart}</div>
         </div>
         <div class="card">

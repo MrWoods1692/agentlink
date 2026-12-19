@@ -16,6 +16,7 @@
 
 | 能力 | 说明 |
 | :--- | :--- |
+| 界面设计 | 瑞士国际主义风格（严格网格、Helvetica、纸白 / 墨黑 / 信号红、扁平无渐变），全站响应式适配桌面与移动端；零 Tailwind，纯手写 CSS |
 | 远程 Terminal | 浏览器或 CLI 交互式 PTY 终端，自动检测并切换目标设备上的所有终端 / Shell（Windows：CMD、Windows PowerShell / PowerShell 7+、WSL、Git Bash、MSYS2；Linux / macOS：Bash、Zsh、Fish、sh、Dash、Ksh、Tcsh、Nushell、Elvish、Xonsh 等），支持 Ctrl+C、Tab、resize、Vim/Top |
 | 远程 Shell 执行 | 官方 Agent API 或 CLI 发起命令，目标设备本地执行并返回 `exit_code / stdout / stderr` |
 | Device Key | `al_live_` 高熵 Key 仅完整展示一次、仅存 SHA-256 哈希；严格 1:1 绑定一台设备，可重置 / 解绑 / 删除 |

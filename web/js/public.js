@@ -86,7 +86,7 @@
         <p class="muted" style="font-size:12px;margin:0">联系管理员：<span class="mono">${AL.esc(site.admin_contact_email || 'admin@agentlink.dev')}</span></p>
       </div>
       <div class="footer-links">${links.map((l) => `<a href="${AL.esc(l.href)}">${AL.esc(l.label)}</a>`).join('')}</div>
-    </div><div class="container" style="margin-top:24px;padding-top:16px;border-top:1px solid var(--border);font-size:12px;color:var(--muted)">${AL.esc(f.copyright || '© 2026 AgentLink. All rights reserved.')} · v${AL.esc(site.app_version || '1.0.0')}</div></footer>`;
+    </div><div class="container footer-bottom">${AL.esc(f.copyright || '© 2026 AgentLink. All rights reserved.')} · v${AL.esc(site.app_version || '1.0.0')}</div></footer>`;
   };
 
   AL.bindCommon = function (root) {
@@ -113,35 +113,32 @@
 
   AL.routeSvg = function () {
     const lanes = [
-      { y: 34, color: '#38BDF8', label: 'LAN' },
-      { y: 74, color: '#22D3EE', label: 'P2P' },
-      { y: 114, color: '#6366F1', label: 'PUBLIC' },
-      { y: 154, color: '#F59E0B', label: 'RELAY' },
+      { y: 34, color: '#F2EFE6', label: 'LAN' },
+      { y: 74, color: '#FF4B3E', label: 'P2P' },
+      { y: 114, color: '#8B877D', label: 'PUBLIC' },
+      { y: 154, color: '#D8A23A', label: 'RELAY' },
     ];
-    return `<svg class="route-svg" viewBox="0 0 520 200" xmlns="http://www.w3.org/2000/svg">
-      <defs>
-        <radialGradient id="nd" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#22D3EE" stop-opacity=".55"/><stop offset="100%" stop-color="#22D3EE" stop-opacity="0"/></radialGradient>
-        <linearGradient id="ln" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#22D3EE"/><stop offset="1" stop-color="#6366F1"/></linearGradient>
-      </defs>
-      <circle cx="60" cy="100" r="46" fill="url(#nd)"/>
-      <circle cx="460" cy="100" r="46" fill="url(#nd)"/>
-      <rect x="34" y="76" width="52" height="48" rx="12" fill="var(--panel-2)" stroke="rgba(34,211,238,.55)" stroke-width="1.4"/>
-      <text x="60" y="96" text-anchor="middle" font-size="9.5" fill="#67E8F9" font-family="monospace">AGENT</text>
-      <text x="60" y="110" text-anchor="middle" font-size="8" fill="#94A3B8" font-family="monospace">caller</text>
-      <rect x="434" y="76" width="52" height="48" rx="12" fill="var(--panel-2)" stroke="rgba(99,102,241,.65)" stroke-width="1.4"/>
-      <text x="460" y="96" text-anchor="middle" font-size="9.5" fill="#A5B4FC" font-family="monospace">HOST</text>
-      <text x="460" y="110" text-anchor="middle" font-size="8" fill="#94A3B8" font-family="monospace">shell</text>
+    return `<svg class="route-svg" viewBox="0 0 520 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="四级智能路由示意">
+      <line x1="20" y1="24" x2="500" y2="24" stroke="#F2EFE6" stroke-opacity=".14" stroke-width="1"/>
+      <line x1="20" y1="176" x2="500" y2="176" stroke="#F2EFE6" stroke-opacity=".14" stroke-width="1"/>
+      <text x="24" y="18" fill="#F2EFE6" fill-opacity=".45" font-size="8" font-family="ui-monospace, monospace" letter-spacing="1">ROUTE PROBE / 04 LANES</text>
+      <rect x="34" y="76" width="52" height="48" fill="#111110" stroke="#F2EFE6" stroke-width="1.4"/>
+      <text x="60" y="97" text-anchor="middle" font-size="9" fill="#F2EFE6" font-family="ui-monospace, monospace" font-weight="700">AGENT</text>
+      <text x="60" y="110" text-anchor="middle" font-size="7.5" fill="#8B877D" font-family="ui-monospace, monospace">caller</text>
+      <rect x="434" y="76" width="52" height="48" fill="#FF4B3E"/>
+      <text x="460" y="97" text-anchor="middle" font-size="9" fill="#fff" font-family="ui-monospace, monospace" font-weight="700">HOST</text>
+      <text x="460" y="110" text-anchor="middle" font-size="7.5" fill="#fff" fill-opacity=".8" font-family="ui-monospace, monospace">shell</text>
       ${lanes
         .map(
           (l, i) => `<g class="lane" data-lane="${i}">
-            <path d="M86 100 C 150 ${100 + (l.y - 100) * 1.1}, 200 ${l.y}, 260 ${l.y} S 370 ${100 + (l.y - 100) * 1.1}, 434 100" fill="none" stroke="${l.color}" stroke-width="1.5" opacity=".35"/>
-            <path class="lane-flow flow-dash" d="M86 100 C 150 ${100 + (l.y - 100) * 1.1}, 200 ${l.y}, 260 ${l.y} S 370 ${100 + (l.y - 100) * 1.1}, 434 100" fill="none" stroke="${l.color}" stroke-width="2" stroke-linecap="round"/>
-            <text x="260" y="${l.y - 5}" text-anchor="middle" font-size="8.5" fill="${l.color}" font-family="monospace" opacity=".9">${l.label}</text>
+            <path d="M86 100 C 150 ${100 + (l.y - 100) * 1.1}, 200 ${l.y}, 260 ${l.y} S 370 ${100 + (l.y - 100) * 1.1}, 434 100" fill="none" stroke="${l.color}" stroke-width="1.2" opacity=".3"/>
+            <path class="lane-flow flow-dash" d="M86 100 C 150 ${100 + (l.y - 100) * 1.1}, 200 ${l.y}, 260 ${l.y} S 370 ${100 + (l.y - 100) * 1.1}, 434 100" fill="none" stroke="${l.color}" stroke-width="2" stroke-linecap="butt"/>
+            <text x="260" y="${l.y - 6}" text-anchor="middle" font-size="8" fill="${l.color}" font-family="ui-monospace, monospace" letter-spacing=".5">${String(i + 1).padStart(2, '0')} · ${l.label}</text>
           </g>`
         )
         .join('')}
-      <circle cx="260" cy="100" r="4" fill="#22D3EE"><animate attributeName="r" values="3;6;3" dur="1.6s" repeatCount="indefinite"/></circle>
-      <circle cx="260" cy="100" r="10" fill="none" stroke="#22D3EE" stroke-width="1" opacity=".35"/>
+      <rect x="254" y="94" width="12" height="12" fill="#F2EFE6"/>
+      <rect x="257" y="97" width="6" height="6" fill="#FF4B3E"/>
     </svg>`;
   };
 
@@ -198,7 +195,7 @@
     const faq = page.sections.faq || {};
     const footer = page.sections.footer || {};
     const banner = (anns.announcements || []).find((a) => (a.placements || []).includes('banner'));
-    const accents = { cyan: '#22D3EE', indigo: '#6366F1', emerald: '#10B981', amber: '#F59E0B', sky: '#38BDF8', rose: '#FB7185' };
+    const accents = { cyan: 'var(--accent)', indigo: 'var(--text)', emerald: 'var(--ok)', amber: 'var(--warn)', sky: 'var(--info)', rose: 'var(--accent)' };
     const iconMap = { rust: 'cpu', terminal: 'terminal', lock: 'lock', log: 'file', monitor: 'activity', globe: 'globe' };
     const title = hero.title || '让 AI Agent 安全触达每一台电脑';
     const parts = title.split('，');
@@ -233,7 +230,7 @@
               <div class="visual-head"><span class="mono">agentlink · route probe</span><span class="win-dots"><i></i><i></i><i></i></span></div>
               <div class="route-demo">${AL.routeSvg()}</div>
               <div class="route-legend">
-                ${(routing.steps || []).map((s) => `<div class="route-pill" style="--pill-c:${s.color}"><span class="pl-name" style="color:${s.color}">${AL.esc(s.title)}</span><span class="pl-lat">${AL.esc(s.latency)}</span></div>`).join('')}
+                ${(routing.steps || []).map((s) => `<div class="route-pill"><span class="pl-name">${AL.esc(s.title)}</span><span class="pl-lat">${AL.esc(s.latency)}</span></div>`).join('')}
               </div>
               <div class="terminal-line" id="hero-terminal" style="min-height:92px"></div>
             </div>
@@ -243,7 +240,7 @@
         <section class="section" id="features"><div class="container">
           <div class="section-head"><div class="eyebrow">CORE CAPABILITIES</div><h2>${AL.esc(bento.title || '')}</h2><p>${AL.esc(bento.subtitle || '')}</p></div>
           <div class="bento">
-            ${(bento.items || []).map((it, i) => `<div class="bento-card ${i === 0 ? 'wide' : i === 1 ? 'third' : i === 2 ? 'third' : i === 3 ? 'wide' : 'half'}" style="--ac:${accents[it.accent] || '#22D3EE'}">
+            ${(bento.items || []).map((it, i) => `<div class="bento-card ${i === 0 ? 'wide' : i === 1 ? 'third' : i === 2 ? 'third' : i === 3 ? 'wide' : 'half'}" style="--ac:${accents[it.accent] || 'var(--accent)'}">
               <div class="bento-icon">${AL.icon(iconMap[it.icon] || 'sparkles', 20)}</div>
               <h3>${AL.esc(it.title)}</h3><p>${AL.esc(it.desc)}</p>
               <span class="bento-tag">${['zero-config', 'full-shell', 'ed25519 + x25519', 'local-first', '2s live', 'e2ee relay'][i] || 'agentlink'}</span>
@@ -254,7 +251,7 @@
         <section class="section section-alt" id="routing"><div class="container">
           <div class="section-head"><div class="eyebrow">SMART ROUTING</div><h2>${AL.esc(routing.title || '')}</h2><p>${AL.esc(routing.subtitle || '')}</p></div>
           <div class="routing-steps">
-            ${(routing.steps || []).map((s, i) => `<div class="routing-card" style="--rc:${s.color}" data-route-card="${i}">
+            ${(routing.steps || []).map((s, i) => `<div class="routing-card" data-route-card="${i}">
               <div class="step-no">PRIORITY 0${i + 1}</div><h3>${AL.esc(s.title)}</h3><p>${AL.esc(s.desc)}</p>
               <div class="rc-lat">${AL.icon('clock', 12)} ${AL.esc(s.latency)}</div>
             </div>`).join('')}
@@ -268,13 +265,13 @@
             <div class="card"><div class="section-title">贡献值排行榜</div><div id="home-leaderboard"></div></div>
             <div class="card">
               <div class="section-title">成为社区中继节点</div>
-              <div class="row gap-12 mb-16" style="align-items:flex-start"><div class="bento-icon" style="--ac:#6366F1;margin:0">${AL.icon('router', 20)}</div><div><div style="font-weight:600">把闲置公网带宽变成社区基础设施</div><div class="muted" style="font-size:12.5px">在本地面板或 CLI 中一键开启，随时可限速或关闭。</div></div></div>
+              <div class="row gap-12 mb-16" style="align-items:flex-start"><div class="bento-icon" style="--ac:var(--text);margin:0">${AL.icon('router', 20)}</div><div><div style="font-weight:600">把闲置公网带宽变成社区基础设施</div><div class="muted" style="font-size:12.5px">在本地面板或 CLI 中一键开启，随时可限速或关闭。</div></div></div>
               <ol class="soft" style="font-size:13px;padding-left:18px;margin:0 0 16px;line-height:1.9">
                 <li>运行 <span class="mono">agentlink setup</span>，向导自动检测 NAT 与公网可达性</li>
                 <li>显式勾选同意贡献，可选自定义节点名称与带宽上限</li>
                 <li>节点出现在全球地图与排行榜，可随时 <span class="mono">agentlink relay disable</span></li>
               </ol>
-              <div class="code-block mb-12"><span style="color:#67E8F9">$</span> agentlink relay enable<br><span style="color:#67E8F9">$</span> agentlink relay limit 10mbps</div>
+              <div class="code-block mb-12"><span class="code-prompt">$</span> agentlink relay enable<br><span class="code-prompt">$</span> agentlink relay limit 10mbps</div>
               <div class="row gap-8"><a class="btn btn-primary btn-sm" href="#/download">下载 CLI</a><a class="btn btn-sm" href="#/relay">查看中继网络</a></div>
             </div>
           </div>
@@ -293,7 +290,7 @@
               <a class="btn btn-primary btn-lg" href="#/register">${AL.esc(pricing.cta || '立即免费开始')} ${AL.icon('zap', 16)}</a>
             </div>
           </div>
-          <div class="section-head" style="margin:56px auto 24px"><h2 style="font-size:26px">${AL.esc(faq.title || '常见问题')}</h2></div>
+          <div class="section-head" style="margin:56px 0 24px"><h2 style="font-size:26px">${AL.esc(faq.title || '常见问题')}</h2></div>
           <div class="faq-list">${(faq.items || []).map((f) => `<div class="faq-item"><button class="faq-q"><span>${AL.esc(f.q)}</span><span class="plus">${AL.icon('plus', 16)}</span></button><div class="faq-a">${AL.esc(f.a)}</div></div>`).join('')}</div>
         </div></section>
       </main>
@@ -340,9 +337,9 @@
           </div>
         </div></section>
         <section class="section" style="padding-top:8px"><div class="container">
-          <div class="bento" style="grid-template-columns:repeat(4,1fr);margin-bottom:24px" id="relay-rules-grid">
-            ${(intro.rules || []).map((r, i) => `<div class="bento-card third" style="grid-column:span 3;min-height:0;--ac:${['#22D3EE', '#6366F1', '#10B981', '#F59E0B'][i % 4]}">
-              <div class="row gap-8 mb-8" style="color:var(--ac)">${AL.icon(['activity', 'globe', 'zap', 'shield'][i] || 'activity', 18)}<b>${AL.esc(r.title)}</b></div>
+          <div class="rules-grid" id="relay-rules-grid">
+            ${(intro.rules || []).map((r, i) => `<div class="rule-card" style="--ac:${['var(--accent)', 'var(--text)', 'var(--ok)', 'var(--warn)'][i % 4]}">
+              <div class="row gap-8 mb-8 rc-head">${AL.icon(['activity', 'globe', 'zap', 'shield'][i] || 'activity', 18)}<b>${AL.esc(r.title)}</b></div>
               <p>${AL.esc(r.desc)}</p>
             </div>`).join('')}
           </div>
@@ -375,8 +372,6 @@
         AL.toast('中继网络数据已刷新');
       });
     }
-    const rules = root.querySelector('#relay-rules-grid');
-    if (rules && window.innerWidth <= 1024) rules.style.gridTemplateColumns = '1fr 1fr';
     const rg = root.querySelector('.relay-bottom-grid');
     if (rg && window.innerWidth <= 1024) rg.style.gridTemplateColumns = '1fr';
   };
@@ -410,7 +405,7 @@
         <section class="section" style="padding-top:0"><div class="container">
           <div class="device-grid" style="grid-template-columns:repeat(3,1fr)">
             ${platforms.map((p) => `<div class="device-card">
-              <div class="row gap-12 mb-12"><div class="bento-icon" style="--ac:#22D3EE;margin:0">${AL.icon(p[2], 20)}</div><div><div style="font-weight:600">${p[1]}</div><div class="muted" style="font-size:11.5px">单二进制 · 内置本地管理面板</div></div></div>
+              <div class="row gap-12 mb-12"><div class="bento-icon" style="margin:0">${AL.icon(p[2], 20)}</div><div><div style="font-weight:600">${p[1]}</div><div class="muted" style="font-size:11.5px">单二进制 · 内置本地管理面板</div></div></div>
               <a class="btn ${p[3] ? 'btn-primary' : ''} btn-block btn-sm" href="${AL.esc(p[3] || '#')}" ${p[3] ? 'target="_blank" rel="noopener"' : 'style="opacity:.5;pointer-events:none"'}>${AL.icon('download', 14)} ${p[3] ? '下载' : '链接待配置'}</a>
             </div>`).join('')}
           </div>
@@ -423,11 +418,11 @@
             <div class="card">
               <div class="section-title">常用命令</div>
               <div style="display:flex;flex-direction:column;gap:8px">
-                ${(d.commands || []).map((c) => `<div><div class="muted" style="font-size:11.5px;margin-bottom:4px">${AL.esc(c.label)}</div><div class="code-block copyable" data-copy="${AL.esc(c.cmd)}" data-copy-msg="命令已复制" title="点击复制"><span style="color:#67E8F9">$</span> ${AL.esc(c.cmd)}</div></div>`).join('')}
+                ${(d.commands || []).map((c) => `<div><div class="muted" style="font-size:11.5px;margin-bottom:4px">${AL.esc(c.label)}</div><div class="code-block copyable" data-copy="${AL.esc(c.cmd)}" data-copy-msg="命令已复制" title="点击复制"><span class="code-prompt">$</span> ${AL.esc(c.cmd)}</div></div>`).join('')}
               </div>
             </div>
           </div>
-          <div class="card mt-20" style="background:linear-gradient(135deg, rgba(34,211,238,.08), rgba(99,102,241,.08));border-color:rgba(34,211,238,.25)">
+          <div class="card cta-band mt-20">
             <div class="row between wrap gap-12">
               <div><div style="font-weight:600;margin-bottom:4px">本地管理面板已内嵌于 CLI</div><div class="muted" style="font-size:13px">默认监听 <span class="mono">127.0.0.1:19800</span> 并带访问令牌鉴权；运行 <span class="mono">agentlink panel --open</span> 即可打开可视化配置、日志、中继与诊断导出。</div></div>
               <a class="btn" href="#/register">${AL.icon('key', 15)} 先生成 Device Key</a>

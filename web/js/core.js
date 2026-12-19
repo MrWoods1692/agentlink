@@ -5,7 +5,7 @@
     me: null,
     csrf: null,
     unread: 0,
-    theme: localStorage.getItem('al_theme') || 'dark',
+    theme: localStorage.getItem('al_theme') || 'light',
     pageCache: {},
   };
 
@@ -54,6 +54,7 @@
       chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
       layers: '<path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/><path d="m3 17 9 5 9-5"/>',
       router: '<rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 16.5h.01M10.5 16.5h.01"/><path d="M12 13V8"/><path d="M8.5 6.5a5 5 0 0 1 7 0"/>',
+      chevron: '<path d="m9 5 7 7-7 7"/>',
     };
     const p = paths[name] || paths.sparkles;
     return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -210,11 +211,11 @@
   };
   AL.routeInfo = function (r) {
     const map = {
-      lan: { label: 'LAN 直连', cls: 'badge-sky', color: '#38BDF8', icon: 'wifi' },
-      p2p: { label: 'P2P 穿透', cls: 'badge-cyan', color: '#22D3EE', icon: 'zap' },
-      public: { label: '公网直连', cls: 'badge-indigo', color: '#6366F1', icon: 'globe' },
-      relay: { label: '中继转发', cls: 'badge-amber', color: '#F59E0B', icon: 'router' },
-      none: { label: '未连接', cls: 'badge-gray', color: '#94A3B8', icon: 'clock' },
+      lan: { label: 'LAN 直连', cls: 'badge-sky', color: 'var(--info)', icon: 'wifi' },
+      p2p: { label: 'P2P 穿透', cls: 'badge-cyan', color: 'var(--accent)', icon: 'zap' },
+      public: { label: '公网直连', cls: 'badge-indigo', color: 'var(--text)', icon: 'globe' },
+      relay: { label: '中继转发', cls: 'badge-amber', color: 'var(--warn)', icon: 'router' },
+      none: { label: '未连接', cls: 'badge-gray', color: 'var(--muted)', icon: 'clock' },
     };
     return map[r] || map.none;
   };

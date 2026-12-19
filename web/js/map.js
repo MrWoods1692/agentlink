@@ -33,7 +33,7 @@
     americas: ['United States', 'Canada', 'Brazil'],
     other: ['South Africa'],
   };
-  const CONGESTION_COLOR = { free: '#10B981', mid: '#F59E0B', high: '#EF4444' };
+  const CONGESTION_COLOR = { free: 'var(--ok)', mid: 'var(--warn)', high: 'var(--danger)' };
   function congKey(c) {
     return c >= 80 ? 'high' : c >= 45 ? 'mid' : 'free';
   }
@@ -91,16 +91,12 @@
         if (!clusters.has(key)) clusters.set(key, []);
         clusters.get(key).push(n);
       });
-      let svg = `<svg viewBox="0 0 1000 480" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="全球中继节点分布地图">
-        <defs>
-          <radialGradient id="mapGlow" cx="50%" cy="45%" r="60%"><stop offset="0%" stop-color="#22D3EE" stop-opacity=".10"/><stop offset="100%" stop-color="#0B0D12" stop-opacity="0"/></radialGradient>
-        </defs>
-        <rect x="0" y="0" width="1000" height="480" fill="url(#mapGlow)"/>`;
+      let svg = `<svg viewBox="0 0 1000 480" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="全球中继节点分布地图">`;
       for (let x = 0; x <= 1000; x += 1000 / 12) svg += `<line class="map-grid-line" x1="${x}" y1="0" x2="${x}" y2="480"/>`;
       for (let y = 0; y <= 480; y += 60) svg += `<line class="map-grid-line" x1="0" y1="${y}" x2="1000" y2="${y}"/>`;
       CONTINENTS.forEach((pts) => { svg += `<path class="map-continent" d="${poly(pts)}"/>`; });
       // lat/lng guide labels
-      svg += `<text x="24" y="466" fill="currentColor" opacity=".35" font-size="10" font-family="monospace">-180°</text><text x="936" y="466" fill="currentColor" opacity=".35" font-size="10" font-family="monospace">180°</text>`;
+      svg += `<text x="24" y="466" fill="var(--muted)" font-size="10" font-family="ui-monospace, monospace">-180°</text><text x="936" y="466" fill="var(--muted)" font-size="10" font-family="ui-monospace, monospace">180°</text>`;
       let nodeIndex = 0;
       clusters.forEach((group, key) => {
         const n0 = group[0];
@@ -108,31 +104,31 @@
         const online = group.filter((g) => g.status === 'online');
         const worst = online.length ? Math.max(...online.map((g) => g.congestion_level)) : 100;
         if (group.length > 1) {
-          const color = online.length ? CONGESTION_COLOR[congKey(worst)] : '#64748B';
+          const color = online.length ? CONGESTION_COLOR[congKey(worst)] : 'var(--muted)';
           svg += `<g class="map-cluster" data-cluster="${AL.esc(key)}" transform="translate(${x.toFixed(1)},${y.toFixed(1)})" style="cursor:pointer">
-            <circle r="22" fill="${color}" opacity=".10"/>
-            <circle r="14" fill="var(--panel-2)" stroke="${color}" stroke-width="1.6"/>
-            <text text-anchor="middle" dy="3.5" font-size="11" font-weight="700" fill="${color}" font-family="monospace">${group.length}</text>
+            <circle r="20" fill="${color}" opacity=".12"/>
+            <circle r="13" fill="var(--panel)" stroke="${color}" stroke-width="1.6"/>
+            <text text-anchor="middle" dy="3.5" font-size="11" font-weight="700" fill="${color}" font-family="ui-monospace, monospace">${group.length}</text>
           </g>`;
         } else {
           const n = group[0];
           const isOfficial = n.is_official;
           const isOnline = n.status === 'online';
-          const color = isOfficial ? '#6366F1' : isOnline ? CONGESTION_COLOR[congKey(n.congestion_level)] : '#64748B';
+          const color = isOfficial ? 'var(--text)' : isOnline ? CONGESTION_COLOR[congKey(n.congestion_level)] : 'var(--muted)';
           const idx = nodeIndex++;
           nodeIndexById[n.id] = idx;
           const selected = state.selected === n.id;
           if (isOfficial) {
             svg += `<g class="map-node" data-node="${idx}" transform="translate(${x.toFixed(1)},${y.toFixed(1)})" style="cursor:pointer">
               ${isOnline ? `<circle class="halo" r="9" fill="none" stroke="${color}" stroke-width="1.4" opacity=".6"/>` : ''}
-              <rect x="-6.5" y="-6.5" width="13" height="13" rx="2" transform="rotate(45)" fill="${color}" stroke="${selected ? '#fff' : 'rgba(255,255,255,.55)'}" stroke-width="${selected ? 1.8 : 1}"/>
-              <circle r="2" fill="#0B0D12"/>
+              <rect x="-6.5" y="-6.5" width="13" height="13" rx="0" transform="rotate(45)" fill="${color}" stroke="${selected ? 'var(--accent)' : 'var(--bg-soft)'}" stroke-width="${selected ? 2 : 1.2}"/>
+              <circle r="2.2" fill="var(--bg-soft)"/>
             </g>`;
           } else {
             const r = Math.max(4.5, Math.min(8.5, 4.5 + Math.log10(Math.max(1, n.bandwidth_limit_mbps)) * 1.1));
             svg += `<g class="map-node" data-node="${idx}" transform="translate(${x.toFixed(1)},${y.toFixed(1)})" style="cursor:pointer">
               ${isOnline && n.congestion_level < 45 ? `<circle class="halo" r="${r + 2}" fill="none" stroke="${color}" stroke-width="1.2" opacity=".55"/>` : ''}
-              <circle r="${r}" fill="${color}" opacity="${isOnline ? 0.95 : 0.45}" stroke="${selected ? '#fff' : 'rgba(255,255,255,.4)'}" stroke-width="${selected ? 1.8 : 1}"/>
+              <circle r="${r}" fill="${color}" opacity="${isOnline ? 0.95 : 0.4}" stroke="${selected ? 'var(--accent)' : 'none'}" stroke-width="2.2"/>
             </g>`;
           }
         }
@@ -144,9 +140,9 @@
         .sort((a, b) => (b.status === 'online') - (a.status === 'online') || a.congestion_level - b.congestion_level)
         .slice(0, state.listLimit)
         .map((n) => {
-          const c = n.is_official ? '#6366F1' : n.status === 'online' ? CONGESTION_COLOR[congKey(n.congestion_level)] : '#64748B';
+          const c = n.is_official ? 'var(--text)' : n.status === 'online' ? CONGESTION_COLOR[congKey(n.congestion_level)] : 'var(--muted)';
           return `<div class="relay-mini ${state.selected === n.id ? 'active' : ''}" data-list-node="${n.id}">
-            <span class="rm-dot ${n.is_official ? 'official' : ''}" style="background:${c};box-shadow:0 0 8px ${c}88"></span>
+            <span class="rm-dot ${n.is_official ? 'official' : ''}" style="background:${c}"></span>
             <span class="rm-name">${AL.esc(n.node_name)}</span>
             <span class="rm-region">${AL.esc(n.region_city)} · ${n.is_official ? '官方' : '社区'} · ${n.status === 'online' ? AL.congLabel(n.congestion_level) : '离线'}</span>
           </div>`;
@@ -185,11 +181,11 @@
             <span>在线带宽上限 <b>${Number(s.online_bandwidth_mbps || 0).toFixed(0)}</b> Mbps</span>
           </div>
           <div class="legend">
-            <span><i style="background:#6366F1" class="dia"></i>官方节点（菱形）</span>
-            <span><i style="background:#10B981"></i>社区 · 空闲</span>
-            <span><i style="background:#F59E0B"></i>社区 · 适中</span>
-            <span><i style="background:#EF4444"></i>社区 · 拥挤</span>
-            <span><i style="background:#64748B"></i>离线 / 停用</span>
+            <span><i style="background:var(--text)" class="dia"></i>官方节点（菱形）</span>
+            <span><i style="background:var(--ok)"></i>社区 · 空闲</span>
+            <span><i style="background:var(--warn)"></i>社区 · 适中</span>
+            <span><i style="background:var(--danger)"></i>社区 · 拥挤</span>
+            <span><i style="background:var(--muted)"></i>离线 / 停用</span>
           </div>
         </div>
         <div class="card tight">
@@ -225,7 +221,7 @@
         tooltip.style.top = Math.max(6, top) + 'px';
       };
       const tipHtml = (n) => {
-        const color = n.is_official ? '#6366F1' : n.status === 'online' ? CONGESTION_COLOR[congKey(n.congestion_level)] : '#64748B';
+        const color = n.is_official ? 'var(--text)' : n.status === 'online' ? CONGESTION_COLOR[congKey(n.congestion_level)] : 'var(--muted)';
         return `<div class="mt-title"><span style="width:8px;height:8px;border-radius:${n.is_official ? '2px' : '50%'};background:${color};display:inline-block"></span>${AL.esc(n.node_name)}</div>
           <div class="muted" style="font-size:11px">${AL.esc(n.region_city)}, ${AL.esc(n.region_country)} · ${n.is_official ? '官方节点' : '社区节点'} · 贡献者 ${AL.esc(n.owner_display)}</div>
           <div class="mt-row"><span>状态</span><b>${n.status === 'online' ? '在线' : '离线'} · ${AL.congLabel(n.congestion_level)} ${n.congestion_level}%</b></div>
@@ -255,7 +251,7 @@
         const key = el.dataset.cluster;
         const group = clusters.get(key) || [];
         el.addEventListener('mouseenter', (ev) => {
-          tooltip.innerHTML = `<div class="mt-title">${AL.esc(group[0].region_city)} · ${group.length} 个同城节点</div>` + group.slice(0, 5).map((n) => `<div class="mt-row"><span>${AL.esc(n.node_name)}</span><b style="color:${n.is_official ? '#818CF8' : AL.congColor(n.congestion_level)}">${n.status === 'online' ? AL.congLabel(n.congestion_level) : '离线'}</b></div>`).join('') + (group.length > 5 ? `<div class="muted" style="font-size:11px;margin-top:4px">还有 ${group.length - 5} 个节点…</div>` : '');
+          tooltip.innerHTML = `<div class="mt-title">${AL.esc(group[0].region_city)} · ${group.length} 个同城节点</div>` + group.slice(0, 5).map((n) => `<div class="mt-row"><span>${AL.esc(n.node_name)}</span><b style="color:${n.is_official ? 'var(--text)' : AL.congColor(n.congestion_level)}">${n.status === 'online' ? AL.congLabel(n.congestion_level) : '离线'}</b></div>`).join('') + (group.length > 5 ? `<div class="muted" style="font-size:11px;margin-top:4px">还有 ${group.length - 5} 个节点…</div>` : '');
           tooltip.classList.add('show');
           positionTip(ev);
         });
@@ -312,9 +308,9 @@
             .join('')
         : `<div class="empty-state" style="padding:28px"><p>暂无贡献记录，开启中继贡献即可登榜</p></div>`;
       container.innerHTML = `<div class="row between mb-8">
-          <div class="seg" style="display:inline-flex;background:var(--bg-soft);border:1px solid var(--border);border-radius:9px;padding:2px;gap:2px">
-            <button class="btn btn-sm ${period === 'all' ? 'btn-primary' : 'btn-ghost'}" data-period="all" style="padding:3px 10px">总榜</button>
-            <button class="btn btn-sm ${period === 'month' ? 'btn-primary' : 'btn-ghost'}" data-period="month" style="padding:3px 10px">月榜</button>
+          <div class="seg">
+            <button class="${period === 'all' ? 'active' : ''}" data-period="all">总榜</button>
+            <button class="${period === 'month' ? 'active' : ''}" data-period="month">月榜</button>
           </div>
           <span class="muted" style="font-size:11.5px">按贡献值排序</span>
         </div>

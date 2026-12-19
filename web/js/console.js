@@ -114,7 +114,7 @@
     const render = (q) => {
       const filtered = items.filter((it) => !q || (it.label + it.sub).toLowerCase().includes(q.toLowerCase()));
       list.innerHTML = filtered.length
-        ? filtered.slice(0, 30).map((it) => `<a href="${it.href}" data-cmdk-close style="display:flex;justify-content:space-between;gap:12px;padding:9px 10px;border-radius:9px;background:var(--panel-2);font-size:13px"><span>${AL.esc(it.label)}</span><span class="muted" style="font-size:11.5px">${AL.esc(it.sub)}</span></a>`).join('')
+        ? filtered.slice(0, 30).map((it) => `<a href="${it.href}" data-cmdk-close style="display:flex;justify-content:space-between;gap:12px;padding:9px 10px;border-radius:0;background:var(--panel-2);font-size:13px"><span>${AL.esc(it.label)}</span><span class="muted" style="font-size:11.5px">${AL.esc(it.sub)}</span></a>`).join('')
         : '<div class="muted" style="padding:16px;text-align:center">没有匹配结果</div>';
       list.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => overlay.remove()));
     };
@@ -213,7 +213,7 @@
               <div class="muted" style="font-size:11.5px;margin-top:2px">${AL.timeAgo(a.publish_at || a.created_at)}</div>
             </a>`).join('') : '<p class="muted" style="font-size:12.5px;margin:0">暂无公告</p>'}
           </div>
-          <div class="card" style="background:linear-gradient(150deg, rgba(34,211,238,.09), rgba(99,102,241,.07));border-color:rgba(34,211,238,.2)">
+          <div class="card cta-band">
             <div class="row gap-8 mb-8" style="color:var(--cyan)">${AL.icon('router', 18)}<b>贡献社区中继</b></div>
             <p class="muted" style="font-size:12.5px;margin:0 0 12px">公网节点可自愿贡献闲置带宽，参与贡献值排行榜。节点仅转发 E2EE 密文，零知识、可限速、可随时关闭。</p>
             <div class="code-block" style="font-size:11.5px">agentlink relay enable<br>agentlink relay limit 10mbps</div>
@@ -446,7 +446,7 @@
         <div class="card tight mb-16">
           <div class="section-title">分核负载</div>
           <div style="display:flex;gap:4px;align-items:flex-end;height:64px">
-            ${(m.cpu_cores || []).map((c) => `<div title="${Number(c).toFixed(1)}%" style="flex:1;max-width:28px;min-width:6px;height:${Math.max(4, Math.min(100, c))}%;background:linear-gradient(180deg,#22D3EE,#6366F1);border-radius:3px 3px 0 0;opacity:.85"></div>`).join('') || '<span class="muted">无分核数据</span>'}
+            ${(m.cpu_cores || []).map((c) => `<div title="${Number(c).toFixed(1)}%" style="flex:1;max-width:28px;min-width:6px;height:${Math.max(4, Math.min(100, c))}%;background:var(--accent);border-radius:0;opacity:1"></div>`).join('') || '<span class="muted">无分核数据</span>'}
           </div>
         </div>
         <div class="card tight mb-16">
@@ -603,8 +603,8 @@
           term = new window.Terminal({
             cursorBlink: true,
             fontSize: 13,
-            fontFamily: '"JetBrains Mono", "Geist Mono", Consolas, monospace',
-            theme: { background: '#07090E', foreground: '#D1FAE5', cursor: '#22D3EE', selectionBackground: 'rgba(34,211,238,.3)', black: '#0B0D12', brightBlack: '#64748B' },
+            fontFamily: '"IBM Plex Mono", "JetBrains Mono", Consolas, monospace',
+            theme: { background: '#0E0E0C', foreground: '#F2EFE6', cursor: '#FF4B3E', selectionBackground: 'rgba(255,75,62,.35)', black: '#0E0E0C', red: '#FF4B3E', green: '#7CC79C', yellow: '#E0A23C', blue: '#7FA6D9', magenta: '#FF4B3E', cyan: '#F2EFE6', white: '#F2EFE6', brightBlack: '#8B877D', brightRed: '#FF6A5E', brightGreen: '#9AD6B4', brightYellow: '#EAC070', brightBlue: '#A9C4E8', brightMagenta: '#FF8A80', brightCyan: '#FFFFFF', brightWhite: '#FFFFFF' },
             allowProposedApi: true,
             scrollback: 4000,
           });
@@ -627,7 +627,7 @@
         fallbackEl.tabIndex = 0;
         termBody.appendChild(fallbackEl);
         const wrap = body.querySelector('#term-fallback-wrap');
-        wrap.innerHTML = `<div class="term-fallback-input"><span class="mono" style="color:#22D3EE">$</span><input id="term-fallback-line" placeholder="输入命令后回车发送（简易终端模式）" autocomplete="off"><button class="btn btn-sm" id="term-ctrl-c">Ctrl+C</button><button class="btn btn-sm" id="term-clear">清屏</button></div>`;
+        wrap.innerHTML = `<div class="term-fallback-input"><span class="mono" style="color:var(--accent)">$</span><input id="term-fallback-line" placeholder="输入命令后回车发送（简易终端模式）" autocomplete="off"><button class="btn btn-sm" id="term-ctrl-c">Ctrl+C</button><button class="btn btn-sm" id="term-clear">清屏</button></div>`;
         fallbackInput = wrap.querySelector('#term-fallback-line');
         fallbackInput.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') {
@@ -726,18 +726,18 @@
           ${isList ? `${AL.icon('lock', 14)} <b>白名单严格模式已开启</b>：即使对方持有本机 Key，只要调用端 Key 不在允许列表中，或由未部署客户端的纯 HTTP Agent 直调官方接口，一律返回 <span class="mono">403 ACL_CLIENT_REQUIRED / ACL_KEY_DENIED</span>。` : `${AL.icon('globe', 14)} <b>默认模式（allow_all）</b>：允许全部来源调用。任何持有该设备 Key 的 Agent 均可通过官方 API 或已部署客户端调用。若担心 Key 泄露，建议开启白名单模式。`}
         </div>
         <div class="form-row" style="grid-template-columns:1fr 1fr">
-          <label class="card tight card-hover" style="cursor:pointer;border-color:${!isList ? 'rgba(34,211,238,.6)' : 'var(--border)'}">
+          <label class="card tight card-hover" style="cursor:pointer;border-color:${!isList ? 'var(--accent)' : 'var(--border)'}">
             <div class="row gap-8 mb-8"><input type="radio" name="acl-mode" value="allow_all" ${!isList ? 'checked' : ''}><b>允许全部来源（allow_all）</b>${!isList ? '<span class="badge badge-cyan" style="margin-left:auto">当前</span>' : ''}</div>
             <div class="muted" style="font-size:12.5px">不限制来源 Key。官方 API 与本地客户端均可调用，简单易用，适合 Key 仅在可信环境使用的场景。</div>
           </label>
-          <label class="card tight card-hover" style="cursor:pointer;border-color:${isList ? 'rgba(245,158,11,.6)' : 'var(--border)'}">
+          <label class="card tight card-hover" style="cursor:pointer;border-color:${isList ? 'var(--warn)' : 'var(--border)'}">
             <div class="row gap-8 mb-8"><input type="radio" name="acl-mode" value="allow_list" ${isList ? 'checked' : ''}><b>仅允许白名单调用端（allow_list）</b>${isList ? '<span class="badge badge-amber" style="margin-left:auto">当前</span>' : ''}</div>
             <div class="muted" style="font-size:12.5px">仅允许已部署客户端且持有调用端 Key 的电脑发起调用；调用请求必须携带 Ed25519 对时间戳与 nonce 的签名，目标端与控制面双重验签。</div>
           </label>
         </div>
         <div class="card tight mt-16" id="acl-candidates">
           <div class="row between mb-12"><div class="section-title" style="margin:0">允许的调用端 Key（勾选你已部署客户端的电脑）</div><span class="muted" style="font-size:11.5px">只能选择当前账号下其他 Key</span></div>
-          ${(acl.candidates || []).length ? (acl.candidates || []).map((c) => `<label class="row gap-12" style="padding:10px;border:1px solid var(--border);border-radius:10px;margin-bottom:8px;cursor:pointer;background:var(--bg-soft)">
+          ${(acl.candidates || []).length ? (acl.candidates || []).map((c) => `<label class="row gap-12" style="padding:10px;border:1px solid var(--border);border-radius:0;margin-bottom:8px;cursor:pointer;background:var(--bg-soft)">
             <input type="checkbox" class="acl-cand" value="${c.id}" ${(acl.allowed_caller_key_ids || []).includes(c.id) ? 'checked' : ''}>
             <div class="grow"><div style="font-weight:500;font-size:13px">${AL.esc(c.remark || c.hostname || '未命名 Key')} <span class="mono muted" style="font-size:11.5px;font-weight:400">${AL.esc(c.key_display)}</span></div><div class="muted" style="font-size:11.5px">${c.hostname ? '主机 ' + AL.esc(c.hostname) + ' · ' : ''}${c.is_online ? '在线' : '离线'} · ${c.status === 'bound' ? '已绑定设备' : '尚未绑定设备'}</div></div>
             ${c.is_online ? '<span class="badge badge-green"><span class="dot"></span>在线</span>' : '<span class="badge badge-gray">离线</span>'}
@@ -786,7 +786,7 @@
             <div class="card mb-16">
               <div class="row between wrap gap-12 mb-12">
                 <div class="row gap-12">
-                  <div class="bento-icon" style="--ac:${n.is_official ? '#6366F1' : AL.congColor(n.congestion_level)};margin:0">${AL.icon('router', 20)}</div>
+                  <div class="bento-icon" style="--ac:${n.is_official ? 'var(--text)' : AL.congColor(n.congestion_level)};margin:0">${AL.icon('router', 20)}</div>
                   <div><div style="font-weight:600;font-size:15px">${AL.esc(n.node_name)}</div><div class="muted" style="font-size:12px">${AL.esc(n.region_city)}, ${AL.esc(n.region_country)} · ${n.is_official ? '官方节点' : '社区贡献节点'} · ${n.id}</div></div>
                 </div>
                 <div class="row gap-8">
@@ -926,11 +926,11 @@
         <div class="card tight">
           <div class="section-title">官方错误码速查</div>
           <table class="table" style="font-size:12.5px"><tbody>
-            <tr><td class="mono" style="color:#FCA5A5">401 INVALID_KEY</td><td class="muted">Key 不存在或已失效（已重置/删除）</td></tr>
-            <tr><td class="mono" style="color:#FCA5A5">403 ACCOUNT_BANNED</td><td class="muted">账号已被封禁，响应含 admin_email 供申请解封</td></tr>
-            <tr><td class="mono" style="color:#FCA5A5">403 ACL_CLIENT_REQUIRED</td><td class="muted">目标开启白名单，禁止未部署客户端的 Agent 直调</td></tr>
-            <tr><td class="mono" style="color:#FCA5A5">403 ACL_KEY_DENIED</td><td class="muted">调用端 Key 不在目标允许列表或签名无效</td></tr>
-            <tr><td class="mono" style="color:#FCA5A5">503 DEVICE_OFFLINE</td><td class="muted">目标设备当前离线</td></tr>
+            <tr><td class="mono" style="color:var(--danger)">401 INVALID_KEY</td><td class="muted">Key 不存在或已失效（已重置/删除）</td></tr>
+            <tr><td class="mono" style="color:var(--danger)">403 ACCOUNT_BANNED</td><td class="muted">账号已被封禁，响应含 admin_email 供申请解封</td></tr>
+            <tr><td class="mono" style="color:var(--danger)">403 ACL_CLIENT_REQUIRED</td><td class="muted">目标开启白名单，禁止未部署客户端的 Agent 直调</td></tr>
+            <tr><td class="mono" style="color:var(--danger)">403 ACL_KEY_DENIED</td><td class="muted">调用端 Key 不在目标允许列表或签名无效</td></tr>
+            <tr><td class="mono" style="color:var(--danger)">503 DEVICE_OFFLINE</td><td class="muted">目标设备当前离线</td></tr>
           </tbody></table>
         </div>
         <div class="card tight">
