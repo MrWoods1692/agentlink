@@ -212,23 +212,65 @@
     }, 3600);
   };
 
+  // Accessible modal: dialog semantics, focus trap, Escape (non-sticky), scroll lock, focus restore.
   AL.modal = function (html, opts) {
     opts = opts || {};
     const root = document.getElementById('modal-root');
+    const previous = document.activeElement;
+    if (!root.querySelector('.modal-overlay')) {
+      AL._modalReturnFocus = previous && previous.focus ? previous : null;
+      AL._modalPreviousOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
-    overlay.innerHTML = `<div class="modal ${opts.wide ? 'wide' : ''} ${opts.xwide ? 'xwide' : ''} ${opts.cls || ''}">${html}</div>`;
+    overlay.innerHTML = `<div class="modal ${opts.wide ? 'wide' : ''} ${opts.xwide ? 'xwide' : ''} ${opts.cls || ''}" role="dialog" aria-modal="true" tabindex="-1"${opts.label ? ` aria-label="${AL.esc(opts.label)}"` : ''}>${html}</div>`;
+    const dialog = overlay.querySelector('.modal');
+    const closeOne = () => {
+      overlay.remove();
+      if (!root.querySelector('.modal-overlay')) {
+        document.body.style.overflow = AL._modalPreviousOverflow || '';
+        const back = AL._modalReturnFocus;
+        AL._modalReturnFocus = null;
+        if (back && document.contains(back) && back.focus) back.focus();
+      } else {
+        const top = root.querySelector('.modal-overlay:last-child .modal');
+        if (top && overlay.contains(document.activeElement) === false && document.activeElement === document.body) top.focus();
+      }
+    };
+    overlay._close = closeOne;
     overlay.addEventListener('mousedown', (e) => {
-      if (e.target === overlay && !opts.sticky) overlay.remove();
+      if (e.target === overlay && !opts.sticky) closeOne();
+    });
+    overlay.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !opts.sticky) { e.preventDefault(); e.stopPropagation(); closeOne(); return; }
+      if (e.key !== 'Tab') return;
+      const focusables = [...dialog.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter((el) => el.getClientRects().length);
+      if (!focusables.length) { e.preventDefault(); dialog.focus(); return; }
+      const first = focusables[0], last = focusables[focusables.length - 1];
+      if (!dialog.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     });
     root.appendChild(overlay);
-    overlay.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => overlay.remove()));
+    overlay.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeOne));
+    overlay.querySelectorAll('.modal-close').forEach((b) => { if (!b.hasAttribute('aria-label')) b.setAttribute('aria-label', '关闭'); });
     AL.enhanceSelects(overlay);
     if (opts.onMount) opts.onMount(overlay);
+    if (!dialog.contains(document.activeElement)) {
+      const firstField = dialog.querySelector('input:not([type="hidden"]),textarea,select,button:not([disabled])');
+      (firstField || dialog).focus();
+    }
     return overlay;
   };
   AL.closeModal = function () {
-    document.getElementById('modal-root').innerHTML = '';
+    const root = document.getElementById('modal-root');
+    if (!root || !root.innerHTML) return;
+    root.innerHTML = '';
+    if (document.body) document.body.style.overflow = AL._modalPreviousOverflow || '';
+    const back = AL._modalReturnFocus;
+    AL._modalReturnFocus = null;
+    if (back && document.contains(back) && back.focus) back.focus();
   };
 
   AL.bindMobileSidebar = function (root) {

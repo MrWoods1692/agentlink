@@ -12,14 +12,14 @@
     ['audit', '审计日志', 'file'],
   ];
   const TAB_TITLES = {
-    overview: ['管理后台概览', '全站用户、设备、中继网络与转发流量监控'],
-    users: ['用户管理', '检索用户、查看详情、封禁 / 解封、踢下线与调整类型角色'],
-    announcements: ['公告管理', '发布与管理全站公告，支持多端展示、定时上下线与 XSS 清洗'],
-    settings: ['站点配置', '管理站点信息、注册规则、第三方登录与邮件服务'],
-    pages: ['页面 CMS', '官网各页面信息区块配置：可视化编辑，保存立即生效'],
-    types: ['用户类型与策略', '动态维护用户类型、API 速率、Shell 超时与中继贡献权限（默认不限设备数）'],
-    relays: ['中继节点管理', '审核与巡检官方 / 社区中继节点，支持停用与删除异常节点'],
-    audit: ['安全审计日志', '管理员操作与关键安全事件留痕，防内部越权'],
+    overview: ['管理后台', '全站用户、设备与中继网络概览'],
+    users: ['用户管理', '查看与管理用户、封禁状态及角色'],
+    announcements: ['公告管理', '发布与管理全站公告'],
+    settings: ['站点配置', '站点信息、注册规则与邮件服务'],
+    pages: ['页面 CMS', '编辑官网页面的信息区块'],
+    types: ['用户类型', '管理用户类型与权限策略'],
+    relays: ['中继节点', '管理官方与社区中继节点'],
+    audit: ['审计日志', '查看管理员操作与安全事件'],
   };
 
   function adminShell(tab) {
@@ -50,27 +50,6 @@
         <div class="console-content">
           <div class="page-head"><div><h2>${AL.esc(t[0])}</h2><p>${AL.esc(t[1])}</p></div></div>
           <div id="admin-body"><div class="card muted center" style="padding:40px">加载中…</div></div>
-        </div>
-      </div>
-      <div class="dashboard-grid mb-16">
-        <div class="card">
-          <div class="section-title">设备健康</div>
-          <div class="dashboard-ring-row">${AL.donut([
-            { label: '在线', value: d.online_devices, color: 'var(--success)' },
-            { label: '离线', value: Math.max(0, d.bound_keys - d.online_devices), color: 'var(--border-strong)' },
-          ], { label: '绑定设备', value: d.bound_keys })}${AL.chartLegend([{ label: '设备在线', value: d.online_devices, color: 'var(--success)' }, { label: '未绑定 Key', value: d.total_keys - d.bound_keys, color: 'var(--border-strong)' }])}</div>
-        </div>
-        <div class="card dashboard-span-2">
-          <div class="row between mb-12"><div class="section-title" style="margin:0">14 天流量仪表盘</div><span class="muted" style="font-size:12px">有效转发</span></div>
-          ${AL.sparkline(trend.map((t) => Number(t.valid_bytes || 0) / 1e9), { labels: trend.map((t) => t.date), color: 'var(--primary)', label: '近 14 天有效转发（GB）' })}
-          <div class="dashboard-footnote">每日有效转发流量（GB）</div>
-        </div>
-        <div class="card">
-          <div class="section-title">中继可用性</div>
-          <div class="dashboard-ring-row">${AL.donut([
-            { label: '在线', value: d.online_relays, color: 'var(--primary)' },
-            { label: '其他', value: Math.max(0, d.official_relays + d.community_relays - d.online_relays), color: 'var(--border-strong)' },
-          ], { label: '中继节点', value: d.official_relays + d.community_relays })}${AL.chartLegend([{ label: '官方', value: d.official_relays, color: 'var(--primary)' }, { label: '社区', value: d.community_relays, color: 'var(--success)' }])}</div>
         </div>
       </div>
     </div>`;
@@ -132,7 +111,27 @@
         <div class="stat-card"><div class="sc-label">${AL.icon('users', 14)} 全站用户</div><div class="sc-value">${d.total_users}</div><div class="sc-sub">封禁 ${d.banned_users} · 管理员 ${d.admins}</div></div>
         <div class="stat-card"><div class="sc-label">${AL.icon('key', 14)} 设备 Key</div><div class="sc-value">${d.bound_keys}<span class="muted" style="font-size:14px;font-weight:400"> / ${d.total_keys}</span></div><div class="sc-sub">在线设备 ${d.online_devices} 台</div></div>
         <div class="stat-card"><div class="sc-label">${AL.icon('router', 14)} 在线中继节点</div><div class="sc-value">${d.online_relays}</div><div class="sc-sub">官方 ${d.official_relays} · 社区 ${d.community_relays}</div></div>
-        <div class="stat-card"><div class="sc-label">${AL.icon('activity', 14)} 中继实时总带宽</div><div class="sc-value" style="color:var(--cyan)">${Number(d.relay_bandwidth_mbps || 0).toFixed(1)}<span class="muted" style="font-size:13px;font-weight:400"> Mbps</span></div><div class="sc-sub">全站用户数同步供官网首页展示</div></div>
+        <div class="stat-card"><div class="sc-label">${AL.icon('activity', 14)} 中继实时总带宽</div><div class="sc-value" style="color:var(--cyan)">${Number(d.relay_bandwidth_mbps || 0).toFixed(1)}<span class="muted" style="font-size:13px;font-weight:400"> Mbps</span></div><div class="sc-sub">当前在线中继汇总</div></div>
+      </div>
+      <div class="dashboard-grid mb-16">
+        <div class="card">
+          <div class="section-title">设备健康</div>
+          <div class="dashboard-ring-row">${AL.donut([
+            { label: '在线', value: d.online_devices, color: 'var(--success)' },
+            { label: '离线', value: Math.max(0, d.bound_keys - d.online_devices), color: 'var(--border-strong)' },
+          ], { label: '绑定设备', value: d.bound_keys })}${AL.chartLegend([{ label: '设备在线', value: d.online_devices, color: 'var(--success)' }, { label: '未绑定 Key', value: Math.max(0, d.total_keys - d.bound_keys), color: 'var(--border-strong)' }])}</div>
+        </div>
+        <div class="card dashboard-span-2">
+          <div class="row between mb-12"><div class="section-title" style="margin:0">14 天流量</div><span class="muted" style="font-size:12px">有效转发</span></div>
+          ${AL.sparkline(trend.map((t) => Number(t.valid_bytes || 0) / 1e9), { labels: trend.map((t) => t.date), color: 'var(--primary)', label: '近 14 天有效转发（GB）' })}
+        </div>
+        <div class="card">
+          <div class="section-title">中继可用性</div>
+          <div class="dashboard-ring-row">${AL.donut([
+            { label: '在线', value: d.online_relays, color: 'var(--primary)' },
+            { label: '离线', value: Math.max(0, d.official_relays + d.community_relays - d.online_relays), color: 'var(--border-strong)' },
+          ], { label: '中继节点', value: d.official_relays + d.community_relays })}${AL.chartLegend([{ label: '官方', value: d.official_relays, color: 'var(--primary)' }, { label: '社区', value: d.community_relays, color: 'var(--success)' }])}</div>
+        </div>
       </div>
       <div style="display:grid;grid-template-columns:1.3fr .7fr;gap:18px" class="adm-ov-grid">
         <div class="card">
@@ -965,21 +964,20 @@
     body.innerHTML = `
       <div class="row between mb-16 wrap gap-8"><span class="muted" style="font-size:12.5px">共 ${list.length} 个中继节点（官方 ${list.filter((r) => r.is_official).length} · 社区 ${list.filter((r) => !r.is_official).length}）</span><button class="btn btn-sm" id="relays-refresh">${AL.icon('refresh', 13)} 刷新</button></div>
       <div class="table-wrap"><table class="table">
-        <thead><tr><th>节点名称</th><th>类型 / 归属</th><th>地区（脱敏）</th><th>带宽上限 / 实时</th><th>拥挤度</th><th>系数（稀缺/稳定）</th><th>累计转发</th><th>状态</th><th style="width:190px">操作</th></tr></thead>
+        <thead><tr><th>节点名称</th><th>类型 / 归属</th><th>地区</th><th>带宽上限 / 实时</th><th>拥挤度</th><th>累计转发</th><th>状态</th><th style="width:190px">操作</th></tr></thead>
         <tbody>${list.map((r) => `<tr>
           <td><div style="font-weight:500">${AL.esc(r.node_name)}</div><div class="mono muted" style="font-size:10.5px">${AL.esc(r.id)}</div></td>
           <td>${r.is_official ? '<span class="badge badge-indigo">官方</span>' : '<span class="badge badge-cyan">社区</span>'}<div class="muted" style="font-size:11px;margin-top:2px">${AL.esc(r.owner_nickname || r.owner_email || '平台')}</div></td>
           <td>${AL.esc(r.region_city)}, ${AL.esc(r.region_country)}</td>
           <td class="mono" style="font-size:12px">${Number(r.bandwidth_limit_mbps || 0).toFixed(0)} / ${Number(r.measured_mbps || 0).toFixed(1)} Mbps</td>
           <td><span class="badge ${r.congestion_level >= 80 ? 'badge-red' : r.congestion_level >= 45 ? 'badge-amber' : 'badge-green'}">${r.congestion_level}%</span></td>
-          <td class="mono" style="font-size:12px">× ${Number(r.region_scarcity_factor || 1).toFixed(2)} / × ${Number(r.stability_factor || 1).toFixed(2)}</td>
           <td class="mono" style="font-size:12px">${AL.fmtBytes(r.total_bytes_forwarded)}</td>
           <td><span class="badge ${r.status === 'online' ? 'badge-green' : r.status === 'disabled' ? 'badge-red' : 'badge-gray'}">${r.status === 'online' ? '在线' : r.status === 'disabled' ? '已停用' : '离线'}</span></td>
           <td><div class="row gap-6">
             ${r.status !== 'disabled' ? `<button class="btn btn-sm btn-danger" data-relay-disable="${r.id}">停用</button>` : `<button class="btn btn-sm" data-relay-enable="${r.id}">启用</button>`}
             <button class="btn btn-sm btn-danger" data-relay-del="${r.id}">删除</button>
           </div></td>
-        </tr>`).join('') || '<tr><td colspan="9" class="muted center" style="padding:36px">暂无中继节点</td></tr>'}</tbody>
+        </tr>`).join('') || '<tr><td colspan="8" class="muted center" style="padding:36px">暂无中继节点</td></tr>'}</tbody>
       </table></div>`;
     const reload = () => renderRelays(body);
     body.querySelector('#relays-refresh').addEventListener('click', reload);

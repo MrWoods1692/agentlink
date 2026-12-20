@@ -847,8 +847,8 @@ async fn device_overview(
         sqlx::query(
             "SELECT id, node_name, status, region_country, region_city, bandwidth_limit_mbps, measured_mbps, congestion_level,
                     region_scarcity_factor, stability_factor, stable_online_seconds, total_bytes_forwarded,
-                    (SELECT COALESCE(SUM(contribution_score),0) FROM relay_traffic_daily t WHERE t.relay_node_id = relay_nodes.id) AS total_contribution,
-                    (SELECT COALESCE(SUM(contribution_score),0) FROM relay_traffic_daily t WHERE t.relay_node_id = relay_nodes.id AND t.stat_date = ?) AS today_contribution,
+                    (SELECT COALESCE(SUM(CAST(contribution_score AS REAL)),0.0) FROM relay_traffic_daily t WHERE t.relay_node_id = relay_nodes.id) AS total_contribution,
+                    (SELECT COALESCE(SUM(CAST(contribution_score AS REAL)),0.0) FROM relay_traffic_daily t WHERE t.relay_node_id = relay_nodes.id AND t.stat_date = ?) AS today_contribution,
                     (SELECT COALESCE(SUM(valid_bytes_forwarded),0) FROM relay_traffic_daily t WHERE t.relay_node_id = relay_nodes.id AND t.stat_date >= ?) AS month_valid_bytes
              FROM relay_nodes WHERE device_id = ?",
         )

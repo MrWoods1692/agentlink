@@ -54,16 +54,17 @@
       ['', '首页'],
       ['relay', '中继网络'],
       ['download', '下载 CLI'],
+      ['docs', '使用文档'],
     ];
     return `<header class="site-header"><div class="container header-inner">
       <a class="brand" href="#/">${AL.brandMark()}<span>${name}</span></a>
       <nav class="nav-links" id="nav-links">${links.map(([h, l]) => `<a href="#/${h}" class="${active === h ? 'active' : ''}">${l}</a>`).join('')}
-                <details class="nav-dropdown"><summary>更多 ${AL.icon('chevron', 12)}</summary><div><a class="${active === 'about' ? 'active' : ''}" href="#/about">关于 AgentLink ${AL.icon('chevron', 13)}</a><a href="#/legal/terms">使用文档 ${AL.icon('external', 13)}</a><a href="#/relay" data-scroll="leaderboard">贡献排行榜 ${AL.icon('chevron', 13)}</a></div></details>
+                <details class="nav-dropdown"><summary>更多 ${AL.icon('chevron', 12)}</summary><div><a class="${active === 'about' ? 'active' : ''}" href="#/about">关于 AgentLink</a><a href="#/relay" data-scroll="leaderboard">贡献排行榜</a></div></details>
       </nav>
       <div class="header-actions">
         ${AL.theme.buttonHtml()}
         ${me ? `<a class="btn btn-sm btn-primary" href="#/console">进入控制台</a>` : `<a class="btn btn-sm btn-ghost hide-sm" href="#/login">登录</a><a class="btn btn-sm btn-primary" href="#/register">免费开始</a>`}
-        <button class="btn btn-icon btn-ghost mobile-menu-btn" id="mobile-menu-btn">${AL.icon('menu', 18)}</button>
+        <button class="btn btn-icon btn-ghost mobile-menu-btn" id="mobile-menu-btn" aria-label="打开导航菜单" aria-controls="nav-links">${AL.icon('menu', 18)}</button>
       </div>
     </div></header>`;
   };
@@ -73,6 +74,7 @@
     const f = footerCfg || {};
     const links = f.links || [
       { label: '下载 CLI', href: '#/download' },
+      { label: '使用文档', href: '#/docs' },
       { label: '中继网络', href: '#/relay' },
       { label: '用户协议', href: '#/legal/terms' },
       { label: '隐私政策', href: '#/legal/privacy' },
@@ -103,7 +105,10 @@
       b.addEventListener('click', () => AL.copy(b.dataset.copy, b.dataset.copyMsg || '已复制'))
     );
     root.querySelectorAll('.faq-q').forEach((b) =>
-      b.addEventListener('click', () => b.closest('.faq-item').classList.toggle('open'))
+      b.addEventListener('click', () => {
+        const open = b.closest('.faq-item').classList.toggle('open');
+        b.setAttribute('aria-expanded', String(open));
+      })
     );
     AL.enhanceSelects(root);
   };
@@ -215,38 +220,49 @@
     ];
 
     root.innerHTML = `
-      ${banner ? `<div class="ann-banner"><span class="ann-tag">公告</span><a href="#/console/announcements" style="color:inherit">${AL.esc(banner.title)}</a><button class="ann-close" onclick="this.parentElement.remove()">×</button></div>` : ''}
+      ${banner ? `<div class="ann-banner"><span class="ann-tag">公告</span><a href="#/console/announcements" style="color:inherit">${AL.esc(banner.title)}</a><button class="ann-close" onclick="this.parentElement.remove()" aria-label="关闭公告">×</button></div>` : ''}
       ${AL.header('')}
       <main class="landing">
-        <section class="hero"><div class="container hero-grid">
-          <div style="position:relative;z-index:1">
-            <div class="hero-badge"><span class="pulse-dot"></span>${AL.esc(hero.badge || 'v1.0 · 全部功能免费 · 不限设备数量')}</div>
-            <h1>${titleHtml}</h1>
-            <p class="lead">${AL.esc(hero.subtitle || '')}</p>
-            <div class="hero-cta">
-              <a class="btn btn-primary btn-lg" href="#/register">${AL.esc(hero.primary_cta || '开始免费使用')} ${AL.icon('zap', 16)}</a>
-              <a class="btn btn-lg" href="#/download">${AL.icon('download', 16)} ${AL.esc(hero.secondary_cta || '下载 Rust CLI')}</a>
-            </div>
-            <div class="stat-strip">
-              ${statDefs.map((l, i) => `<div class="stat-cell"><div class="val">${statVals[i] || '—'}</div><div class="lbl">${AL.esc(l)}</div></div>`).join('')}
-            </div>
-          </div>
-          <div class="hero-visual">
-            <div class="visual-card">
-              <div class="visual-head"><span class="mono">agentlink · route probe</span><span class="win-dots"><i></i><i></i><i></i></span></div>
-              <div class="route-demo">${AL.routeSvg()}</div>
-              <div class="route-legend">
-                ${(routing.steps || []).map((s) => `<div class="route-pill"><span class="pl-name">${AL.esc(s.title)}</span><span class="pl-lat">${AL.esc(s.latency)}</span></div>`).join('')}
+        <section class="hero lp-hero">
+          <div class="lp-hero-orborbit" aria-hidden="true"></div>
+          <div class="container hero-grid">
+            <div class="lp-hero-copy">
+              <div class="hero-badge"><span class="pulse-dot"></span>${AL.esc(hero.badge || 'v1.0 · 全部功能免费 · 不限设备数量')}</div>
+              <h1>${titleHtml}</h1>
+              <p class="lead">${AL.esc(hero.subtitle || '')}</p>
+              <div class="hero-cta">
+                <a class="btn btn-primary btn-lg" href="#/register">${AL.esc(hero.primary_cta || '开始免费使用')} ${AL.icon('chevron', 16)}</a>
+                <a class="btn lp-btn-secondary btn-lg" href="#/docs">${AL.icon('file', 16)} 阅读使用文档</a>
               </div>
-              <div class="terminal-line" id="hero-terminal" style="min-height:92px"></div>
+              <div class="lp-hero-links">
+                <a href="#/download">${AL.icon('download', 14)} 下载客户端</a>
+                <a href="#/docs/mcp">${AL.icon('layers', 14)} 接入 MCP</a>
+                <a href="/assets/agentlink-skill.md" download="agentlink-skill.md">${AL.icon('sparkles', 14)} 获取 Agent Skill</a>
+                <a href="#/docs/api">${AL.icon('terminal', 14)} 调用 API</a>
+              </div>
+              <div class="stat-strip">
+                ${statDefs.map((l, i) => `<div class="stat-cell"><div class="val">${statVals[i] || '—'}</div><div class="lbl">${AL.esc(l)}</div></div>`).join('')}
+              </div>
+            </div>
+            <div class="hero-visual">
+              <div class="visual-card lp-visual-card">
+                <div class="visual-head"><span class="lp-visual-title"><i class="lp-live-dot"></i>agentlink <span class="lp-visual-sep">/</span> route probe</span><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span></div>
+                <div class="route-demo">${AL.routeSvg()}</div>
+                <div class="route-legend">
+                  ${(routing.steps || []).map((s) => `<div class="route-pill"><span class="pl-name">${AL.esc(s.title)}</span><span class="pl-lat">${AL.esc(s.latency)}</span></div>`).join('')}
+                </div>
+                <div class="terminal-line lp-terminal" id="hero-terminal" style="min-height:92px"></div>
+              </div>
+              <div class="lp-float-note lp-float-note-a"><span class="lp-float-icon">${AL.icon('shield', 16)}</span><div><strong>端到端加密</strong><small>中继只转发密文</small></div></div>
+              <div class="lp-float-note lp-float-note-b"><span class="lp-float-icon lp-float-ok">${AL.icon('zap', 16)}</span><div><strong>一条命令即可调用</strong><small>CLI · MCP · HTTP API</small></div></div>
             </div>
           </div>
-        </div></section>
+        </section>
 
-        <section class="section" id="features"><div class="container">
-          <div class="section-head"><div class="eyebrow">CORE CAPABILITIES</div><h2>${AL.esc(bento.title || '')}</h2><p>${AL.esc(bento.subtitle || '')}</p></div>
+        <section class="section lp-section lp-features" id="features"><div class="container">
+          <div class="section-head lp-section-head"><div class="eyebrow">CORE CAPABILITIES</div><h2>${AL.esc(bento.title || '')}</h2><p>${AL.esc(bento.subtitle || '')}</p></div>
           <div class="bento">
-            ${(bento.items || []).map((it, i) => `<div class="bento-card ${i === 0 ? 'wide' : i === 1 ? 'third' : i === 2 ? 'third' : i === 3 ? 'wide' : 'half'}" style="--ac:${accents[it.accent] || 'var(--accent)'}">
+            ${(bento.items || []).map((it, i) => `<div class="bento-card lp-bento-card" style="--ac:${accents[it.accent] || 'var(--accent)'}">
               <div class="bento-icon">${AL.icon(iconMap[it.icon] || 'sparkles', 20)}</div>
               <h3>${AL.esc(it.title)}</h3><p>${AL.esc(it.desc)}</p>
               <span class="bento-tag">${['zero-config', 'full-shell', 'ed25519 + x25519', 'local-first', '2s live', 'e2ee relay'][i] || 'agentlink'}</span>
@@ -254,22 +270,30 @@
           </div>
         </div></section>
 
-        <section class="section section-alt" id="routing"><div class="container">
-          <div class="section-head"><div class="eyebrow">SMART ROUTING</div><h2>${AL.esc(routing.title || '')}</h2><p>${AL.esc(routing.subtitle || '')}</p></div>
-          <div class="routing-steps">
-            ${(routing.steps || []).map((s, i) => `<div class="routing-card" data-route-card="${i}">
-              <div class="step-no">PRIORITY 0${i + 1}</div><h3>${AL.esc(s.title)}</h3><p>${AL.esc(s.desc)}</p>
-              <div class="rc-lat">${AL.icon('clock', 12)} ${AL.esc(s.latency)}</div>
+        <section class="section lp-section lp-quickstart" id="start"><div class="container">
+          <div class="section-head lp-section-head"><div class="eyebrow">QUICK START</div><h2>三步，让 AI 连接到你的设备</h2><p>从下载客户端到在 AI 助手中调用远程设备，只需要几分钟。</p></div>
+          <div class="lp-quick-grid">
+            <a class="lp-quick-card" href="#/docs/quickstart"><span class="lp-quick-no">01</span><span class="lp-quick-icon">${AL.icon('download', 20)}</span><h3>下载并绑定设备</h3><p>选择对应系统的客户端，运行安装向导完成绑定与开机自启。</p><span class="lp-quick-more">查看安装指南 ${AL.icon('chevron', 14)}</span></a>
+            <a class="lp-quick-card" href="#/docs/mcp"><span class="lp-quick-no">02</span><span class="lp-quick-icon">${AL.icon('layers', 20)}</span><h3>接入 MCP 或 API</h3><p>用 MCP 配置把远程设备变成工具，或在代码里调用 HTTP API。</p><span class="lp-quick-more">查看 MCP 文档 ${AL.icon('chevron', 14)}</span></a>
+            <a class="lp-quick-card" href="#/docs/skill"><span class="lp-quick-no">03</span><span class="lp-quick-icon">${AL.icon('sparkles', 20)}</span><h3>安装 Agent Skill</h3><p>下载 SKILL.md，让 AI 助手遵循统一的安全与执行准则。</p><span class="lp-quick-more">下载 Skill ${AL.icon('chevron', 14)}</span></a>
+          </div>
+        </div></section>
+
+        <section class="section lp-section lp-routing" id="routing"><div class="container">
+          <div class="section-head lp-section-head"><div class="eyebrow">SMART ROUTING</div><h2>${AL.esc(routing.title || '')}</h2><p>${AL.esc(routing.subtitle || '')}</p></div>
+          <div class="routing-steps lp-routing-steps">
+            ${(routing.steps || []).map((s, i) => `<div class="routing-card lp-routing-card" data-route-card="${i}">
+              <div class="lp-route-head"><div class="step-no">STEP 0${i + 1}</div><span class="rc-lat">${AL.icon('clock', 12)} ${AL.esc(s.latency)}</span></div><h3>${AL.esc(s.title)}</h3><p>${AL.esc(s.desc)}</p>
             </div>`).join('')}
           </div>
         </div></section>
 
-        <section class="section" id="relay"><div class="container">
-          <div class="section-head"><div class="eyebrow">COMMUNITY RELAY NETWORK</div><h2>分布式中继网络 · 全球节点地图</h2><p>公网节点自愿贡献闲置带宽，中继零知识转发密文；贡献值排行榜实时激励。</p></div>
-          <div id="home-relay-map"></div>
-          <div style="display:grid;grid-template-columns:1.15fr .85fr;gap:20px;margin-top:20px" class="relay-bottom-grid">
-            <div class="card"><div class="section-title">贡献值排行榜</div><div id="home-leaderboard"></div></div>
-            <div class="card">
+        <section class="section lp-section lp-relay" id="relay"><div class="container">
+          <div class="section-head lp-section-head"><div class="eyebrow">COMMUNITY RELAY NETWORK</div><h2>分布式中继网络 · 全球节点地图</h2><p>公网节点自愿贡献闲置带宽，中继零知识转发密文；贡献值排行榜实时激励。</p></div>
+          <div class="lp-map-panel" id="home-relay-map"></div>
+          <div class="relay-bottom-grid lp-relay-grid">
+            <div class="card lp-panel"><div class="section-title">贡献值排行榜</div><div id="home-leaderboard"></div></div>
+            <div class="card lp-panel">
               <div class="section-title">成为社区中继节点</div>
               <div class="row gap-12 mb-16" style="align-items:flex-start"><div class="bento-icon" style="--ac:var(--text);margin:0">${AL.icon('router', 20)}</div><div><div style="font-weight:600">把闲置公网带宽变成社区基础设施</div><div class="muted" style="font-size:12.5px">在本地面板或 CLI 中一键开启，随时可限速或关闭。</div></div></div>
               <ol class="soft" style="font-size:13px;padding-left:18px;margin:0 0 16px;line-height:1.9">
@@ -283,21 +307,32 @@
           </div>
         </div></section>
 
-        <section class="section section-alt" id="pricing"><div class="container">
-          <div class="section-head"><div class="eyebrow">PRICING</div><h2>${AL.esc(pricing.title || '简单透明的定价')}</h2><p>${AL.esc(pricing.subtitle || '')}</p></div>
-          <div class="pricing-card">
-            <div class="pricing-top">
-              <div><div class="muted" style="font-size:12px;letter-spacing:.1em;text-transform:uppercase;margin-bottom:6px">AgentLink · 全功能版</div><div class="price-big">${AL.esc(pricing.price || '¥0')}</div></div>
-              <div class="price-note">${AL.esc(pricing.price_note || '全部功能免费 · 不限设备数量')}</div>
+        <section class="section lp-section lp-pricing" id="pricing"><div class="container">
+          <div class="lp-pricing-grid">
+            <div class="lp-pricing-main">
+              <div class="section-head lp-section-head"><div class="eyebrow">PRICING</div><h2>${AL.esc(pricing.title || '简单透明的定价')}</h2><p>${AL.esc(pricing.subtitle || '')}</p></div>
+              <div class="pricing-card lp-price-card">
+                <div class="pricing-top">
+                  <div><div class="lp-plan-name">AgentLink · 全功能版</div><div class="price-big">${AL.esc(pricing.price || '¥0')}</div></div>
+                  <div class="price-note">${AL.esc(pricing.price_note || '全部功能免费 · 不限设备数量')}</div>
+                </div>
+                <ul class="feature-list">${(pricing.features || []).map((f) => `<li>${AL.icon('check', 15)}<span>${AL.esc(f)}</span></li>`).join('')}</ul>
+                <div class="lp-price-foot">
+                  <div class="muted" style="font-size:12.5px">没有试用期、没有隐藏用量限制、无需绑定支付方式。</div>
+                  <a class="btn btn-primary btn-lg" href="#/register">${AL.esc(pricing.cta || '立即免费开始')} ${AL.icon('chevron', 16)}</a>
+                </div>
+              </div>
             </div>
-            <ul class="feature-list">${(pricing.features || []).map((f) => `<li>${AL.icon('check', 15)}<span>${AL.esc(f)}</span></li>`).join('')}</ul>
-            <div class="row between wrap gap-12">
-              <div class="muted" style="font-size:12.5px">没有试用期、没有隐藏用量限制、无需绑定支付方式。</div>
-              <a class="btn btn-primary btn-lg" href="#/register">${AL.esc(pricing.cta || '立即免费开始')} ${AL.icon('zap', 16)}</a>
+            <div class="lp-faq-col">
+              <div class="section-head lp-section-head"><div class="eyebrow">FAQ</div><h2>${AL.esc(faq.title || '常见问题')}</h2></div>
+              <div class="faq-list">${(faq.items || []).map((f) => `<div class="faq-item lp-faq-item"><button class="faq-q" aria-expanded="false"><span>${AL.esc(f.q)}</span><span class="plus">${AL.icon('plus', 16)}</span></button><div class="faq-a">${AL.esc(f.a)}</div></div>`).join('')}</div>
             </div>
           </div>
-          <div class="section-head" style="margin:56px 0 24px"><h2 style="font-size:26px">${AL.esc(faq.title || '常见问题')}</h2></div>
-          <div class="faq-list">${(faq.items || []).map((f) => `<div class="faq-item"><button class="faq-q"><span>${AL.esc(f.q)}</span><span class="plus">${AL.icon('plus', 16)}</span></button><div class="faq-a">${AL.esc(f.a)}</div></div>`).join('')}</div>
+        </div></section>
+
+        <section class="container lp-cta-wrap"><div class="lp-cta-band">
+          <div><h2>准备好把设备交给 AI 了吗？</h2><p>免费创建账号，下载客户端，几分钟内完成第一次远程调用。</p></div>
+          <div class="row gap-12 wrap"><a class="btn btn-primary btn-lg" href="#/register">${AL.icon('zap', 16)} 免费开始</a><a class="btn lp-btn-secondary btn-lg" href="#/docs/quickstart">阅读使用文档</a></div>
         </div></section>
       </main>
       ${AL.footer(footer)}`;

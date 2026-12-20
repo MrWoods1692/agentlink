@@ -897,15 +897,32 @@ async fn relay_loop(ctx: Arc<Ctx>) {
                 let status = r.status();
                 let v: Value = r.json().await.unwrap_or(json!({}));
                 let msg = v.get("message").and_then(|x| x.as_str()).unwrap_or("中继心跳失败").to_string();
+                let err_text = format!("{} ({})", msg, status.as_u16());
+                let now_ts = chrono::Utc::now().timestamp();
+                if now_ts - last_log >= 60 {
+                    last_log = now_ts;
+                    crate::logs::system(&ctx.logs_dir, cfg.log_max_mb, json!({
+                        "event": "relay_heartbeat_failed",
+                        "error": err_text,
+                    }));
+                }
                 let mut rt = ctx.relay.lock().await;
                 rt.last_heartbeat_ok = false;
-                rt.last_error = Some(format!("{} ({})", msg, status.as_u16()));
+                rt.last_error = Some(err_text);
                 was_enabled = cfg.relay_enabled;
                 if !cfg.relay_enabled {
                     rt.relay_id = None;
                 }
             }
             Err(e) => {
+                let now_ts = chrono::Utc::now().timestamp();
+                if now_ts - last_log >= 60 {
+                    last_log = now_ts;
+                    crate::logs::system(&ctx.logs_dir, cfg.log_max_mb, json!({
+                        "event": "relay_heartbeat_failed",
+                        "error": e.to_string(),
+                    }));
+                }
                 let mut rt = ctx.relay.lock().await;
                 rt.last_heartbeat_ok = false;
                 rt.last_error = Some(e.to_string());

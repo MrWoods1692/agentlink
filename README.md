@@ -4,7 +4,7 @@
 
 <h1 align="center">AgentLink</h1>
 
-<p align="center"><strong>面向 AI Agent 与开发者的跨平台、低占用、端到端加密远程控制与分布式中继平台。</strong></p>
+<p align="center"><strong>面向 AI Agent 与开发者的跨平台、低占用、端到端加密远程控制平台，提供 Agent Skill 与 MCP 接入。</strong></p>
 
 <p align="center">官网与在线控制台：<a href="https://agentlink.mrcwoods.com">https://agentlink.mrcwoods.com</a></p>
 
@@ -22,9 +22,10 @@
 | Device Key | `al_live_` 高熵 Key 仅完整展示一次、仅存 SHA-256 哈希；严格 1:1 绑定一台设备，可重置 / 解绑 / 删除 |
 | 访问控制 ACL | 每台设备可配置 `allow_all` 或 `allow_list` 白名单；白名单模式要求调用端使用 Ed25519 对时间戳与随机 nonce 签名 |
 | 端到端加密 | 设备身份 Ed25519 + X25519 密钥交换 + HKDF-SHA256 + ChaCha20-Poly1305 加密帧，递增序号防重放 |
-| 四级智能路由 | LAN 子网探测 → P2P 穿透候选 → 单方公网直连（支持 NAT 端口转发 / DDNS 公网入口探测）→ 就近低拥挤中继兜底 |
-| 社区中继网络 | 公网节点可自愿贡献闲置带宽并设置限速；官网提供交互式暗黑中继地图与贡献值总榜 / 月榜 |
-| 贡献值与防自刷 | 贡献值 = 有效转发字节 × 区域稀缺系数 × 在线稳定性系数；同账号 Key 互传流量自动剔除 |
+| 网络探测与路由建议 | LAN 子网探测、NAT 类型判断与就近中继节点推荐；远程执行命令与终端经控制面加密 WebSocket 网关转发 |
+| 社区中继网络 | 公网节点可登记贡献状态并设置限速；官网提供中继地图与贡献榜。**当前版本尚未实现独立中继数据转发**，远程连接仍经控制面加密网关；中继数据面为后续规划 |
+| 贡献统计 | 节点主动上报带宽、在线时长与流量统计；当前为自报数据展示，不构成真实中继流量结算 |
+| AI Agent 接入 | 使用文档、可下载的 Agent Skill、MCP stdio 服务（`agentlink_exec` / `agentlink_status` / `agentlink_terminals`） |
 | 设备监控 | 心跳与 4 秒遥测：CPU 总分核、内存、Swap、磁盘、网络、设备画像（主机 / OS / NAT 类型） |
 | 本地优先日志 | Shell / ACL / 中继 / 系统日志仅存本地设备并自动滚动清理；控制台按需经加密通道实时拉取，离线明确提示 |
 | 多账号能力 | 知名邮箱白名单注册、严格密码策略、滑块人机验证、多邮箱绑定、GitHub / LinuxDo 快捷登录、验证码重置密码 |
@@ -135,6 +136,7 @@ agentlink setup [--server URL] [--key KEY] [--yes] [--relay true|false] [--limit
 agentlink start | stop | restart | status
 agentlink logs [-f] [-n 100] [--type shell|acl|relay|system]
 agentlink exec --target <KEY> --cmd "<command>" [--cwd DIR] [--timeout 60]
+agentlink mcp --target <KEY> [--server URL]
 agentlink panel [--open] [--port 19800]
 agentlink relay status | enable | disable | limit <rate> | name <node_name>
 agentlink net status | test | mode <direct|system|proxy|custom> [--proxy URL] [--bind IP]
@@ -144,6 +146,12 @@ agentlink update
 ```
 
 配置与日志默认保存在系统配置目录下的 `agentlink/`（可用 `AGENTLINK_HOME` 修改）。CLI 在 `setup` 时生成设备身份密钥并仅上报公钥；私钥保存在本机配置中。
+
+### 接入 AI 客户端（MCP）与 Agent Skill
+
+- 本机已安装并 `agentlink setup` 后，可在支持 MCP 的客户端中添加 stdio 服务：命令 `agentlink`，参数 `["mcp", "--target", "<目标设备 Device Key>"]`；也可用环境变量 `AGENTLINK_TARGET` 指定目标，`--server` 覆盖服务端地址。
+- MCP 提供三个工具：`agentlink_exec`（执行命令，返回退出码、stdout、stderr）、`agentlink_status`（设备在线/ACL 状态）、`agentlink_terminals`（列出可用终端）。在 ACL 白名单模式下使用本机身份自动签名。
+- 使用文档见 `/#/docs`，可下载的 Agent Skill 位于 [`web/assets/agentlink-skill.md`](web/assets/agentlink-skill.md)（部署后为 `/assets/agentlink-skill.md`）。将 Skill 交给 Agent 后，它可按 CLI → MCP → HTTP 的顺序选择可用方式。
 
 ---
 
@@ -170,7 +178,7 @@ agentlink update
 3. **Shell 执行**：`/api/v1/agent/exec` 校验 Key、账号状态与 ACL 后，经加密通道向目标设备下发 `exec_req`；设备本地通过 `cmd /C`（Windows）或 `sh -c`（Unix）执行，支持 `cwd`、自定义 `env` 与超时强杀。
 4. **交互 PTY**：Web Terminal 与 Agent PTY 会话经同一加密通道转发 `pty_open / pty_input / pty_resize / pty_close` 与 `pty_data / pty_exit`；设备端使用 `portable-pty`（Windows ConPTY / Unix PTY）。
 5. **本地优先日志**：Shell、ACL、中继与系统事件写入设备本地 `logs/*.log`；控制台查看时由设备经加密通道实时读取并分页返回，平台不持久化全量 Shell 输出。
-6. **零知识中继**：社区中继只上报地区、带宽、拥挤度、在线时长与转发流量统计，不接触明文命令与输出；同账号 Key 互传流量自动剔除。
+6. **中继能力边界**：当前版本的中继注册、心跳、地图与贡献统计仅展示节点自报信息；**不承载真实中继数据转发**，也不参与远程命令传输。
 7. **ACL 签名挑战**：白名单模式下，调用端使用设备 Ed25519 私钥签署 `"<unix秒>:<随机nonce>"`，网关校验 5 分钟时间窗口、nonce 不可复用以及白名单归属。
 
 协议细节见 [`docs/PROTOCOL.md`](./docs/PROTOCOL.md)。
@@ -207,6 +215,8 @@ AL_ADMIN_EMAIL=你测试库的管理员邮箱 AL_ADMIN_PASSWORD=对应密码 pyt
 - [产品与技术设计文档](./Agentlink%20产品与技术设计文档.md)
 - [加密通道、API 与路由协议](./docs/PROTOCOL.md)
 - [管理员操作手册](./docs/ADMIN.md)
+- [使用文档（在线）](https://agentlink.mrcwoods.com/#/docs) · [AgentLink Agent Skill](./web/assets/agentlink-skill.md)
+- [部署与运维](./docs/DEPLOYMENT.md)
 
 ## License
 

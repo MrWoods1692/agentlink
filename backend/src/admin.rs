@@ -60,11 +60,11 @@ async fn overview(
     let online_relays: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM relay_nodes WHERE status = 'online'").fetch_one(&state.pool).await.unwrap_or(0);
     let official_relays: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM relay_nodes WHERE is_official = 1 AND status = 'online'").fetch_one(&state.pool).await.unwrap_or(0);
     let community_relays: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM relay_nodes WHERE is_official = 0 AND status = 'online'").fetch_one(&state.pool).await.unwrap_or(0);
-    let relay_bandwidth: f64 = sqlx::query_scalar("SELECT COALESCE(SUM(measured_mbps),0) FROM relay_nodes WHERE status = 'online'").fetch_one(&state.pool).await.unwrap_or(0.0);
+    let relay_bandwidth: f64 = sqlx::query_scalar("SELECT COALESCE(SUM(CAST(measured_mbps AS REAL)),0.0) FROM relay_nodes WHERE status = 'online'").fetch_one(&state.pool).await.unwrap_or(0.0);
     let admins: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role IN ('admin','superadmin')").fetch_one(&state.pool).await.unwrap_or(0);
     let rows = sqlx::query(
         "SELECT stat_date, SUM(raw_bytes_forwarded) AS raw, SUM(valid_bytes_forwarded) AS valid,
-                SUM(self_transfer_excluded_bytes) AS excluded, SUM(contribution_score) AS score
+                SUM(self_transfer_excluded_bytes) AS excluded, COALESCE(SUM(CAST(contribution_score AS REAL)), 0.0) AS score
          FROM relay_traffic_daily WHERE stat_date >= ? GROUP BY stat_date ORDER BY stat_date ASC",
     )
     .bind((chrono::Utc::now() - chrono::Duration::days(13)).format("%Y-%m-%d").to_string())

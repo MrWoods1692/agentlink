@@ -806,9 +806,9 @@
       ${!data.allow_relay ? '<div class="alert alert-warn">当前用户类型未开放中继贡献，请联系管理员调整类型策略。</div>' : ''}
       <div class="stat-grid">
         <div class="stat-card"><div class="sc-label">${AL.icon('router', 14)} 我的中继节点</div><div class="sc-value">${nodes.length}</div><div class="sc-sub">在线 ${nodes.filter((n) => n.status === 'online').length} 个</div></div>
-        <div class="stat-card"><div class="sc-label">${AL.icon('activity', 14)} 今日贡献值</div><div class="sc-value" style="color:var(--cyan)">${AL.fmtScore(totalToday)}</div><div class="sc-sub">按有效转发字节实时结算</div></div>
-        <div class="stat-card"><div class="sc-label">${AL.icon('chart', 14)} 本月贡献值</div><div class="sc-value">${AL.fmtScore(totalMonth)}</div><div class="sc-sub">参与官网月榜排名</div></div>
-        <div class="stat-card"><div class="sc-label">${AL.icon('zap', 14)} 本月有效转发</div><div class="sc-value">${AL.fmtBytes(monthBytes)}</div><div class="sc-sub">已剔除同账号互刷流量</div></div>
+<div class="stat-card"><div class="sc-label">${AL.icon('activity', 14)} 今日贡献值</div><div class="sc-value" style="color:var(--cyan)">${AL.fmtScore(totalToday)}</div></div>
+<div class="stat-card"><div class="sc-label">${AL.icon('chart', 14)} 本月贡献值</div><div class="sc-value">${AL.fmtScore(totalMonth)}</div></div>
+<div class="stat-card"><div class="sc-label">${AL.icon('zap', 14)} 本月转发</div><div class="sc-value">${AL.fmtBytes(monthBytes)}</div></div>
       </div>
       <div>
         <div>
@@ -907,44 +907,61 @@
   // Agent Skill
   // ---------------------------------------------------------------------------
   function skillTemplate(baseUrl, mode) {
-    return `你现在拥有通过 AgentLink 远程控制目标电脑完全 Shell 权限的能力。
+    return `# AgentLink 远程设备助手
 
-【接入信息】
-- API 地址：${baseUrl}/api/v1/agent/exec
-- 目标设备 Key：<填入你的 TARGET_KEY>
-- 调用方式：
-  - 若你在无客户端环境中运行（仅目标未开启来源白名单时可用）：直接向 API 发送 POST 请求，请求体包含 {"key": "<TARGET_KEY>", "command": "<shell命令>", "timeout_sec": 60}。
-  - 若你所在机器已部署 AgentLink CLI 客户端：优先调用本地命令 \`agentlink exec --target <TARGET_KEY> --cmd "<shell命令>"\`，系统将自动按「局域网 → P2P → 单方公网 → 就近 E2EE 中继」链路执行，并自动完成 ACL 身份签名。
+你正在通过 AgentLink 操作用户授权的远程设备。所有命令都应在已绑定的目标设备上执行，而不是本机。
 
-【执行准则】
-1. 每次只执行完成当前任务所必需的命令，优先使用非交互式参数（如 -y）。
-2. 执行删除、格式化、修改系统关键配置或关机等高风险命令前，必须先向用户确认。
-3. 根据返回的 exit_code、stdout、stderr 判断执行结果；如遇 ACCOUNT_BANNED 错误，请立即停止重试并将返回的管理员邮箱告知用户以申请解封。
-4. 如遇 ACL_CLIENT_REQUIRED 或 ACL_KEY_DENIED 错误，请立即告知用户检查目标设备的访问控制白名单配置。
-5. 不要在回复中完整泄露任何设备 Key。`;
+## 使用前确认
+- 目标设备 Key：<填入 TARGET_KEY>（不要猜测或编造）
+- 控制面地址：${baseUrl}
+- 需要远程执行时，优先使用已配置的调用端身份，不要要求用户把密钥粘贴到聊天里。
+
+## 选择调用方式（按优先级）
+1. 本机已有 AgentLink CLI（最推荐，可访问开启白名单的设备）：
+   \`agentlink exec --target <TARGET_KEY> --cmd "uptime && df -h" --timeout 60\`
+2. MCP 客户端：运行 \`agentlink mcp --target <TARGET_KEY>\`，可使用工具 agentlink_exec / agentlink_status / agentlink_terminals。
+3. 仅在没有客户端且目标未开启来源白名单时，才直接向 ${baseUrl}/api/v1/agent/exec 发送 POST 请求，请求体为 {"key":"<TARGET_KEY>","command":"<shell命令>","timeout_sec":60}。
+
+## 执行准则
+1. 只执行完成当前任务所必需的命令；不知道目标路径或环境时，先用只读命令查看。
+2. 使用非交互式参数（如 -y、--no-pager），避免命令等待输入。
+3. 执行删除、格式化、修改系统关键配置或关机等高风险操作前，必须先向用户确认。
+4. 根据返回的 exit_code、stdout、stderr 判断执行结果；失败时先读 stderr，不要盲目重复同一条命令。
+5. 遇 ACCOUNT_BANNED 立即停止重试，把响应中的管理员邮箱告知用户。
+6. 遇 ACL_CLIENT_REQUIRED / ACL_KEY_DENIED，告知用户检查目标设备的访问控制白名单，或改由已绑定的调用端 CLI/MCP 调用。
+7. 不在回复、日志或仓库中泄露目标 Key、调用端私钥或签名头。`;
   }
   AL.renderConsoleSkill = async function (root) {
     const body = AL.consoleShell(root, 'skill');
     const base = location.origin;
     const tpl = skillTemplate(base, 'both');
+    const mcpCfg = JSON.stringify({ mcpServers: { agentlink: { command: 'agentlink', args: ['mcp', '--target', '<TARGET_KEY>'] } } }, null, 2);
     body.innerHTML = `
       <div class="card mb-16">
         <div class="row between wrap gap-12 mb-12">
-          <div><div style="font-weight:600;font-size:15px">可直接发给异地 AI Agent 的 Skill / 提示词模板</div><div class="muted" style="font-size:12.5px">复制后把 <span class="mono">&lt;TARGET_KEY&gt;</span> 替换为目标设备的 Device Key 即可使用</div></div>
-          <button class="btn btn-primary" id="skill-copy-all">${AL.icon('copy', 15)} 复制完整模板</button>
+          <div><div style="font-weight:600;font-size:15px">AgentLink 远程助手 Skill</div><div class="muted" style="font-size:12.5px">把下方第一行的 <span class="mono">&lt;TARGET_KEY&gt;</span> 替换为目标设备的 Device Key 即可使用</div></div>
+          <div class="row gap-8 wrap">
+            <a class="btn btn-primary" href="/assets/agentlink-skill.md" download="agentlink-skill.md">${AL.icon('download', 15)} 下载 SKILL.md</a>
+            <button class="btn" id="skill-copy-all">${AL.icon('copy', 15)} 复制提示词</button>
+          </div>
         </div>
         <div class="code-block" id="skill-preview" style="max-height:460px;overflow-y:auto">${AL.esc(tpl)}</div>
       </div>
       <div class="form-grid-2">
         <div class="card tight">
+          <div class="section-title">通过 MCP 接入 AI 客户端</div>
+          <div class="code-block copyable" data-copy="${AL.esc(mcpCfg)}" data-copy-msg="MCP 配置已复制">${AL.esc(mcpCfg)}</div>
+          <div style="margin-top:12px"><a class="btn btn-sm btn-ghost" href="#/docs/mcp">查看 MCP 使用文档 ${AL.icon('chevron', 13)}</a></div>
+        </div>
+        <div class="card tight">
           <div class="section-title">官方错误码速查</div>
-          <table class="table" style="font-size:12.5px"><tbody>
+          <div class="skill-errors"><table class="table" style="font-size:12.5px"><tbody>
             <tr><td class="mono" style="color:var(--danger)">401 INVALID_KEY</td><td class="muted">Key 不存在或已失效（已重置/删除）</td></tr>
             <tr><td class="mono" style="color:var(--danger)">403 ACCOUNT_BANNED</td><td class="muted">账号已被封禁，响应含 admin_email 供申请解封</td></tr>
             <tr><td class="mono" style="color:var(--danger)">403 ACL_CLIENT_REQUIRED</td><td class="muted">目标开启白名单，禁止未部署客户端的 Agent 直调</td></tr>
             <tr><td class="mono" style="color:var(--danger)">403 ACL_KEY_DENIED</td><td class="muted">调用端 Key 不在目标允许列表或签名无效</td></tr>
             <tr><td class="mono" style="color:var(--danger)">503 DEVICE_OFFLINE</td><td class="muted">目标设备当前离线</td></tr>
-          </tbody></table>
+          </tbody></table></div>
         </div>
         <div class="card tight">
           <div class="section-title">HTTP 调用示例（curl）</div>
@@ -952,9 +969,9 @@
   -H 'Content-Type: application/json' \\
   -H 'X-Agent-Key: &lt;TARGET_KEY&gt;' \\
   -d '{"key":"&lt;TARGET_KEY&gt;","command":"uname -a","timeout_sec":60}'</div>
-          <div class="section-title" style="margin-top:16px">已部署客户端时（自动 ACL 签名）</div>
+          <div class="section-title" style="margin-top:16px">远程执行示例</div>
           <div class="code-block copyable" data-copy="agentlink exec --target <TARGET_KEY> --cmd &quot;ls -la /tmp&quot; --timeout 60" data-copy-msg="命令已复制">agentlink exec --target &lt;TARGET_KEY&gt; --cmd "ls -la /tmp" --timeout 60</div>
-          <div class="alert alert-info mt-12" style="font-size:12px">CLI 调用会自动携带调用端 Key 与 Ed25519 签名头：<span class="mono">X-Caller-Key / X-Timestamp / X-Nonce / X-Signature</span>，满足 ACL 白名单严格校验。</div>
+          <div class="muted" style="font-size:12px;margin-top:10px">需要 ACL 签名时请使用本机 CLI 或 MCP，具体见<a href="#/docs/acl">访问控制文档</a>。</div>
         </div>
       </div>`;
     body.querySelector('#skill-copy-all').addEventListener('click', () => AL.copy(tpl, 'Skill 模板已复制'));

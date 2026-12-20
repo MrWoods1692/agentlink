@@ -5,6 +5,7 @@ mod crypto;
 mod ctx;
 mod daemon;
 mod logs;
+mod mcp;
 mod panel;
 mod network;
 mod proc;
@@ -87,6 +88,15 @@ enum Commands {
         open: bool,
         #[arg(long)]
         port: Option<u16>,
+    },
+    /// 启动本机 MCP（stdio）服务，向 AI 客户端提供远程执行工具
+    Mcp {
+        /// 目标设备的 Device Key（也可用环境变量 AGENTLINK_TARGET）
+        #[arg(long)]
+        target: Option<String>,
+        /// 覆盖控制面地址（默认使用本机配置）
+        #[arg(long)]
+        server: Option<String>,
     },
     /// 检查、下载并自动安装新版本
     Update,
@@ -185,6 +195,7 @@ async fn main() {
         },
         Commands::Exec { target, cmd, cwd, timeout } => commands::cmd_exec(target, cmd, cwd, timeout).await,
         Commands::Panel { open, port } => commands::cmd_panel(open, port),
+        Commands::Mcp { target, server } => mcp::run(target, server).await,
         Commands::Update => commands::cmd_update().await,
     };
     if let Err(e) = result {

@@ -115,6 +115,7 @@ pub async fn seed(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
     migrate_download_links_installer(pool).await?;
     migrate_download_links_v102(pool).await?;
     migrate_download_links_v104(pool).await?;
+    migrate_download_links_v105(pool).await?;
     seed_pages(pool).await?;
     seed_about_page(pool).await?;
     // One-time migration: remove rows written by the old demo-data seeder.
@@ -203,6 +204,28 @@ async fn migrate_download_links_v104(pool: &SqlitePool) -> Result<(), Box<dyn st
         }
     }
     set_setting(pool, "download_v104_migrated", &json!(true), false, false, None).await?;
+    Ok(())
+}
+
+async fn migrate_download_links_v105(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
+    if get_setting_value(pool, "download_v105_migrated").await.is_some() {
+        return Ok(());
+    }
+    if let Some(existing) = get_setting_value(pool, "download_links").await {
+        if let Some(obj) = existing.as_object() {
+            let mut next = obj.clone();
+            for value in next.values_mut() {
+                if let Some(url) = value.as_str() {
+                    if url.contains("AgentLink-Setup-") {
+                        *value = json!(url.replace("AgentLink-Setup-1.0.4-x64.exe", "AgentLink-Setup-1.0.5-x64.exe"));
+                    }
+                }
+            }
+            next.insert("version".into(), json!("v1.0.5"));
+            set_setting(pool, "download_links", &Value::Object(next), false, true, None).await?;
+        }
+    }
+    set_setting(pool, "download_v105_migrated", &json!(true), false, false, None).await?;
     Ok(())
 }
 

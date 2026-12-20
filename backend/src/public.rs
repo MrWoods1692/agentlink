@@ -44,7 +44,7 @@ async fn public_stats(State(state): State<AppState>) -> ApiResult<Json<Value>> {
         .await
         .unwrap_or(0);
     let relay_bandwidth: f64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(measured_mbps),0) FROM relay_nodes WHERE status = 'online'",
+        "SELECT COALESCE(SUM(CAST(measured_mbps AS REAL)),0.0) FROM relay_nodes WHERE status = 'online'",
     )
     .fetch_one(&state.pool)
     .await

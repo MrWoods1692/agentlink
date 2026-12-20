@@ -162,17 +162,6 @@ async fn relay_heartbeat(
     if body.enabled && !allow_relay {
         return Err(ApiError::forbidden("RELAY_NOT_ALLOWED", "当前用户类型不允许开启中继贡献"));
     }
-    if body.enabled {
-        let verified: i64 = sqlx::query_scalar("SELECT public_endpoint_verified FROM devices WHERE id = ? AND custom_public_host != '' AND custom_public_port > 0")
-            .bind(&device_id)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(|e| ApiError::internal(e.to_string()))?
-            .unwrap_or(0);
-        if verified == 0 {
-            return Err(ApiError::bad_request("PUBLIC_ENDPOINT_REQUIRED", "中继贡献需要已通过服务端探测的公网 TCP 入口，请先在客户端配置并验证端口映射"));
-        }
-    }
     let existing = sqlx::query("SELECT id FROM relay_nodes WHERE device_id = ?")
         .bind(&device_id)
         .fetch_optional(&state.pool)
@@ -570,7 +559,7 @@ async fn my_relays(State(state): State<AppState>, user: AuthUser) -> ApiResult<J
     for r in nodes {
         let id: String = r.get("id");
         let today_score: f64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(contribution_score),0) FROM relay_traffic_daily WHERE relay_node_id = ? AND stat_date = ?",
+            "SELECT COALESCE(SUM(CAST(contribution_score AS REAL)),0.0) FROM relay_traffic_daily WHERE relay_node_id = ? AND stat_date = ?",
         )
         .bind(&id)
         .bind(&today)
@@ -578,7 +567,7 @@ async fn my_relays(State(state): State<AppState>, user: AuthUser) -> ApiResult<J
         .await
         .unwrap_or(0.0);
         let month_score: f64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(contribution_score),0) FROM relay_traffic_daily WHERE relay_node_id = ? AND stat_date >= ?",
+            "SELECT COALESCE(SUM(CAST(contribution_score AS REAL)),0.0) FROM relay_traffic_daily WHERE relay_node_id = ? AND stat_date >= ?",
         )
         .bind(&id)
         .bind(&month_start)
@@ -586,7 +575,7 @@ async fn my_relays(State(state): State<AppState>, user: AuthUser) -> ApiResult<J
         .await
         .unwrap_or(0.0);
         let total_score: f64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(contribution_score),0) FROM relay_traffic_daily WHERE relay_node_id = ?",
+            "SELECT COALESCE(SUM(CAST(contribution_score AS REAL)),0.0) FROM relay_traffic_daily WHERE relay_node_id = ?",
         )
         .bind(&id)
         .fetch_one(&state.pool)
@@ -635,12 +624,6 @@ async fn my_relays(State(state): State<AppState>, user: AuthUser) -> ApiResult<J
     Ok(Json(json!({
         "nodes": out,
         "allow_relay": allow_relay,
-        "formula": "贡献值 = 有效转发字节 × 区域稀缺系数 × 在线稳定性系数",
-        "anti_self_rules": [
-            "同一账号下两个 Key 之间的互传流量直接剔除，不计入贡献值",
-            "相同 Key 自循环或异常重复会话触发风控降权并写入审计日志",
-            "单对设备贡献占比过高时自动降权"
-        ]
     })))
 }
 
@@ -741,7 +724,7 @@ async fn public_relay_map(State(state): State<AppState>) -> ApiResult<Json<Value
             "latency_status": if congestion < 45 { "低延迟" } else if congestion < 80 { "中等" } else { "较高" },
         }));
     }
-    let bandwidth_limit_sum: f64 = sqlx::query_scalar("SELECT COALESCE(SUM(bandwidth_limit_mbps),0) FROM relay_nodes WHERE status = 'online'")
+    let bandwidth_limit_sum: f64 = sqlx::query_scalar("SELECT COALESCE(SUM(CAST(bandwidth_limit_mbps AS REAL)),0.0) FROM relay_nodes WHERE status = 'online'")
         .fetch_one(&state.pool)
         .await
         .unwrap_or(0.0);
@@ -774,7 +757,7 @@ async fn public_leaderboard(
     let rows = if period == "month" {
         sqlx::query(
             "SELECT u.id AS user_id, u.nickname, u.hide_on_leaderboard, u.avatar_url,
-                    COALESCE(SUM(t.contribution_score), 0) AS score,
+                    COALESCE(SUM(CAST(t.contribution_score AS REAL)), 0.0) AS score,
                     COALESCE(SUM(t.valid_bytes_forwarded), 0) AS bytes,
                     COUNT(DISTINCT r.id) AS node_count
              FROM relay_nodes r JOIN users u ON u.id = r.user_id
@@ -789,7 +772,7 @@ async fn public_leaderboard(
     } else {
         sqlx::query(
             "SELECT u.id AS user_id, u.nickname, u.hide_on_leaderboard, u.avatar_url,
-                    COALESCE(SUM(t.contribution_score), 0) AS score,
+                    COALESCE(SUM(CAST(t.contribution_score AS REAL)), 0.0) AS score,
                     COALESCE(SUM(t.valid_bytes_forwarded), 0) AS bytes,
                     COUNT(DISTINCT r.id) AS node_count
              FROM relay_nodes r JOIN users u ON u.id = r.user_id
@@ -826,7 +809,6 @@ async fn public_leaderboard(
     Ok(Json(json!({
         "period": period,
         "entries": entries,
-        "formula": "贡献值 = 有效转发字节 × 区域稀缺系数 × 在线稳定性系数",
     })))
 }
 
@@ -855,7 +837,7 @@ async fn device_relay_status(
     let node = if let Some(r) = row {
         let id: String = r.get("id");
         let today_score: f64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(contribution_score),0) FROM relay_traffic_daily WHERE relay_node_id = ? AND stat_date = ?",
+            "SELECT COALESCE(SUM(CAST(contribution_score AS REAL)),0.0) FROM relay_traffic_daily WHERE relay_node_id = ? AND stat_date = ?",
         )
         .bind(&id)
         .bind(&today)
@@ -863,7 +845,7 @@ async fn device_relay_status(
         .await
         .unwrap_or(0.0);
         let month_score: f64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(contribution_score),0) FROM relay_traffic_daily WHERE relay_node_id = ? AND stat_date >= ?",
+            "SELECT COALESCE(SUM(CAST(contribution_score AS REAL)),0.0) FROM relay_traffic_daily WHERE relay_node_id = ? AND stat_date >= ?",
         )
         .bind(&id)
         .bind(&month_start)
@@ -871,7 +853,7 @@ async fn device_relay_status(
         .await
         .unwrap_or(0.0);
         let total_score: f64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(contribution_score),0) FROM relay_traffic_daily WHERE relay_node_id = ?",
+            "SELECT COALESCE(SUM(CAST(contribution_score AS REAL)),0.0) FROM relay_traffic_daily WHERE relay_node_id = ?",
         )
         .bind(&id)
         .fetch_one(&state.pool)
@@ -927,12 +909,6 @@ async fn device_relay_status(
     Ok(Json(json!({
         "node": node,
         "nearest": nearest,
-        "formula": "贡献值 = 有效转发字节 × 区域稀缺系数 × 在线稳定性系数",
-        "anti_self_rules": [
-            "同一账号下两个 Key 之间的互传流量直接剔除，不计入贡献值",
-            "相同 Key 自循环或异常重复会话触发风控降权并写入审计日志",
-            "单对设备贡献占比过高时自动降权"
-        ]
     })))
 }
 
