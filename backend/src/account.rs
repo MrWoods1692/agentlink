@@ -3,7 +3,6 @@ use argon2::{Argon2, PasswordVerifier};
 use axum::extract::{Multipart, Path, State};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use rand::Rng;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
@@ -12,16 +11,12 @@ use std::io::Cursor;
 use crate::auth::{check_user_banned, AuthUser};
 use crate::state::AppState;
 use crate::util::{
-    audit, check_email_whitelist, client_ip, consume_captcha_token, email_verification_enabled,
-    email_whitelist, get_setting_value, new_id, now, now_plus_secs, sanitize_text, sha256_hex,
-    validate_password, ApiError, ApiResult,
+    audit, get_setting_value, now, sanitize_text, validate_password, ApiError, ApiResult,
 };
 
 pub fn account_routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/account/emails", get(list_emails))
-        .route("/api/v1/account/emails/request", post(request_bind_email))
-        .route("/api/v1/account/emails/verify", post(verify_bind_email))
         .route("/api/v1/account/emails/{id}/primary", post(set_primary_email))
         .route("/api/v1/account/emails/{id}/remove", post(remove_email))
         .route("/api/v1/account/profile", put(update_profile))
@@ -66,150 +61,6 @@ async fn list_emails(State(state): State<AppState>, user: AuthUser) -> ApiResult
         })
         .collect();
     Ok(Json(json!({"emails": items, "primary_email": user.email})))
-}
-
-#[derive(Deserialize)]
-pub struct BindEmailRequestBody {
-    pub email: String,
-    #[serde(default)]
-    pub captcha_token: String,
-}
-
-async fn request_bind_email(
-    State(state): State<AppState>,
-    user: AuthUser,
-    headers: axum::http::HeaderMap,
-    Json(body): Json<BindEmailRequestBody>,
-) -> ApiResult<Json<Value>> {
-    check_user_banned(&state.pool, &user.user_id).await?;
-    let ip = client_ip(&headers);
-    if matches!(get_setting_value(&state.pool, "captcha_enabled").await, Some(Value::Bool(true))) {
-        consume_captcha_token(&state.pool, &body.captcha_token, "bind_email", &ip).await?;
-    }
-    let email = body.email.trim().to_ascii_lowercase();
-    let whitelist = email_whitelist(&state.pool).await;
-    check_email_whitelist(&email, &whitelist).map_err(|m| ApiError::bad_request("EMAIL_NOT_ALLOWED", m))?;
-    let taken: Option<(String,)> = sqlx::query_as("SELECT id FROM user_emails WHERE email = ?")
-        .bind(&email)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    if taken.is_some() {
-        return Err(ApiError::conflict("EMAIL_TAKEN", "该邮箱已被使用"));
-    }
-    let recent: Option<(String,)> = sqlx::query_as(
-        "SELECT created_at FROM verification_codes WHERE purpose = 'bind_email' AND email = ? ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(&email)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(|e| ApiError::internal(e.to_string()))?;
-    if let Some((created,)) = recent {
-        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&created) {
-            if (chrono::Utc::now() - dt.with_timezone(&chrono::Utc)).num_seconds() < 60 {
-                return Err(ApiError::too_many("CODE_COOLDOWN", "发送过于频繁，请 60 秒后再试"));
-            }
-        }
-    }
-    let code: String = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000u32));
-    let code_hash = sha256_hex(&format!("bind_email:{}:{}", email, code));
-    sqlx::query(
-        "INSERT INTO verification_codes (id, email, purpose, code_hash, expires_at, attempts, used_at, ip, created_at)
-         VALUES (?, ?, 'bind_email', ?, ?, 0, NULL, 'local', ?)",
-    )
-    .bind(new_id("vc"))
-    .bind(&email)
-    .bind(&code_hash)
-    .bind(now_plus_secs(600))
-    .bind(now())
-    .execute(&state.pool)
-    .await
-    .map_err(|e| ApiError::internal(e.to_string()))?;
-    let sent = crate::mailer::send_code(&state, &email, &code, "绑定邮箱").await;
-    let mut resp = json!({"ok": true, "smtp_sent": sent, "message": if sent { "验证码已发送至新邮箱" } else { "SMTP 未配置，开发模式直接返回验证码" }});
-    if !sent {
-        resp["dev_code"] = json!(code);
-    }
-    Ok(Json(resp))
-}
-
-#[derive(Deserialize)]
-pub struct VerifyBindEmailBody {
-    pub email: String,
-    pub code: String,
-}
-
-async fn verify_bind_email(
-    State(state): State<AppState>,
-    user: AuthUser,
-    Json(body): Json<VerifyBindEmailBody>,
-) -> ApiResult<Json<Value>> {
-    check_user_banned(&state.pool, &user.user_id).await?;
-    let email = body.email.trim().to_ascii_lowercase();
-    // 安全底线：无论验证码开关状态，都校验邮箱白名单与占用情况
-    let whitelist = email_whitelist(&state.pool).await;
-    check_email_whitelist(&email, &whitelist).map_err(|m| ApiError::bad_request("EMAIL_NOT_ALLOWED", m))?;
-    let taken: Option<(String,)> = sqlx::query_as("SELECT id FROM user_emails WHERE email = ?")
-        .bind(&email)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    if taken.is_some() {
-        return Err(ApiError::conflict("EMAIL_TAKEN", "该邮箱已被绑定"));
-    }
-
-    // 邮箱验证码校验：仅当全局开关开启时要求。关闭则跳过，直接绑定。
-    let mut used_code_id: Option<String> = None;
-    if email_verification_enabled(&state.pool).await {
-        let row = sqlx::query(
-            "SELECT id, code_hash, expires_at, attempts, used_at FROM verification_codes
-             WHERE email = ? AND purpose = 'bind_email' ORDER BY created_at DESC LIMIT 1",
-        )
-        .bind(&email)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| ApiError::bad_request("CODE_INVALID", "验证码不存在，请先获取"))?;
-        let id: String = row.get("id");
-        let stored: String = row.get("code_hash");
-        let expires_at: String = row.get("expires_at");
-        let attempts: i64 = row.get("attempts");
-        let used_at: Option<String> = row.get("used_at");
-        if used_at.is_some() || expires_at < now() || attempts >= 5 {
-            return Err(ApiError::bad_request("CODE_EXPIRED", "验证码已失效，请重新获取"));
-        }
-        let cand = sha256_hex(&format!("bind_email:{}:{}", email, body.code.trim()));
-        if cand != stored {
-            sqlx::query("UPDATE verification_codes SET attempts = attempts + 1 WHERE id = ?")
-                .bind(&id)
-                .execute(&state.pool)
-                .await
-                .ok();
-            return Err(ApiError::bad_request("CODE_INVALID", "验证码错误"));
-        }
-        used_code_id = Some(id);
-    }
-
-    sqlx::query("INSERT INTO user_emails (id, user_id, email, is_primary, verified_at, created_at) VALUES (?, ?, ?, 0, ?, ?)")
-        .bind(new_id("em"))
-        .bind(&user.user_id)
-        .bind(&email)
-        .bind(now())
-        .bind(now())
-        .execute(&state.pool)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    let code_verified = used_code_id.is_some();
-    if let Some(id) = used_code_id {
-        sqlx::query("UPDATE verification_codes SET used_at = ? WHERE id = ?")
-            .bind(now())
-            .bind(&id)
-            .execute(&state.pool)
-            .await
-            .ok();
-    }
-    audit(&state.pool, Some(&user.user_id), "account.email_bound", Some("user"), Some(&user.user_id), "local", json!({"email": email, "code_verified": code_verified})).await;
-    Ok(Json(json!({"ok": true, "email": email})))
 }
 
 async fn set_primary_email(

@@ -5,7 +5,6 @@ mod auth;
 mod db;
 mod device_ws;
 mod keys;
-mod mailer;
 mod public;
 mod relay;
 mod state;

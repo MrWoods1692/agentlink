@@ -1883,3 +1883,8 @@ body, .card, .site-header, .console-topbar, .sidebar, .modal, .toast {
   .stat-card .sc-label { font-size: 11px; }
   .stat-card .sc-sub { font-size: 12px; }
 }
+
+/* Mobile sidebar must sit above the elevated topbar so its close button stays tappable. */
+@media (max-width: 1024px) {
+  .console-shell:has(.sidebar.open) .sidebar { z-index: 107; }
+}

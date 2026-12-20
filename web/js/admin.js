@@ -4,6 +4,7 @@
   const TABS = [
     ['overview', '概览', 'chart'],
     ['users', '用户管理', 'users'],
+    ['registrations', '注册审批', 'user'],
     ['announcements', '公告管理', 'bell'],
     ['settings', '站点配置', 'settings'],
     ['pages', '页面 CMS', 'layers'],
@@ -14,8 +15,9 @@
   const TAB_TITLES = {
     overview: ['管理后台', '全站用户、设备与中继网络概览'],
     users: ['用户管理', '查看与管理用户、封禁状态及角色'],
+    registrations: ['注册审批', '审核新的账号注册申请'],
     announcements: ['公告管理', '发布与管理全站公告'],
-    settings: ['站点配置', '站点信息、注册规则与邮件服务'],
+    settings: ['站点配置', '站点信息、注册规则与下载配置'],
     pages: ['页面 CMS', '编辑官网页面的信息区块'],
     types: ['用户类型', '管理用户类型与权限策略'],
     relays: ['中继节点', '管理官方与社区中继节点'],
@@ -72,6 +74,7 @@
     try {
       if (t === 'overview') await renderOverview(body);
       else if (t === 'users') await renderUsers(body, root);
+      else if (t === 'registrations') await renderRegistrations(body, root);
       else if (t === 'announcements') await renderAnnouncements(body, root);
       else if (t === 'settings') await renderSettings(body, root);
       else if (t === 'pages') await renderPages(body, root);
@@ -113,6 +116,11 @@
         <div class="stat-card"><div class="sc-label">${AL.icon('router', 14)} 在线中继节点</div><div class="sc-value">${d.online_relays}</div><div class="sc-sub">官方 ${d.official_relays} · 社区 ${d.community_relays}</div></div>
         <div class="stat-card"><div class="sc-label">${AL.icon('activity', 14)} 中继实时总带宽</div><div class="sc-value" style="color:var(--cyan)">${Number(d.relay_bandwidth_mbps || 0).toFixed(1)}<span class="muted" style="font-size:13px;font-weight:400"> Mbps</span></div><div class="sc-sub">当前在线中继汇总</div></div>
       </div>
+      ${Number(d.pending_registrations || 0) > 0 ? `<a class="card tight mb-16 alert-card" href="#/admin/registrations" style="display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit">
+        <span class="badge badge-amber"><span class="dot"></span>${d.pending_registrations} 条待审批</span>
+        <span class="grow" style="font-size:13px">有新的账号注册申请等待处理</span>
+        <span class="muted" style="font-size:12px">去审批 →</span>
+      </a>` : ''}
       <div class="dashboard-grid mb-16">
         <div class="card">
           <div class="section-title">设备健康</div>
@@ -216,6 +224,100 @@
     };
     body.querySelector('#user-search-btn').addEventListener('click', doSearch);
     body.querySelector('#user-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
+    await load();
+  }
+
+  const regState = { status: 'pending', q: '', page: 1, per_page: 20 };
+
+  async function renderRegistrations(body, root) {
+    body.innerHTML = `
+      <div class="card tight mb-16">
+        <div class="row gap-8 wrap">
+          <input class="input" id="reg-q" placeholder="搜索邮箱 / 昵称…" value="${AL.esc(regState.q)}" style="max-width:220px">
+          <select class="select" id="reg-status" style="width:auto">
+            <option value="pending" ${regState.status === 'pending' ? 'selected' : ''}>待审批</option>
+            <option value="approved" ${regState.status === 'approved' ? 'selected' : ''}>已通过</option>
+            <option value="rejected" ${regState.status === 'rejected' ? 'selected' : ''}>已驳回</option>
+            <option value="" ${regState.status === '' ? 'selected' : ''}>全部</option>
+          </select>
+          <button class="btn btn-primary btn-sm" id="reg-search-btn">${AL.icon('search', 14)} 检索</button>
+        </div>
+      </div>
+      <div id="reg-table"><div class="card muted center">加载中…</div></div>`;
+    const load = async () => {
+      const box = body.querySelector('#reg-table');
+      const params = new URLSearchParams({ status: regState.status, q: regState.q, page: String(regState.page), per_page: String(regState.per_page) });
+      let data;
+      try {
+        data = await AL.api('/api/v1/admin/registrations?' + params.toString());
+      } catch (e) {
+        box.innerHTML = `<div class="alert alert-error">${AL.esc(e.message)}</div>`;
+        return;
+      }
+      const list = data.requests || [];
+      const badge = (st) => st === 'pending'
+        ? '<span class="badge badge-amber"><span class="dot"></span>待审批</span>'
+        : st === 'approved'
+          ? '<span class="badge badge-green"><span class="dot"></span>已通过</span>'
+          : '<span class="badge badge-gray"><span class="dot"></span>已驳回</span>';
+      box.innerHTML = `
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>申请人</th><th>申请说明</th><th>状态</th><th>提交时间</th><th style="width:180px">操作</th></tr></thead>
+          <tbody>
+            ${list.map((r) => `<tr>
+              <td><div style="font-weight:500">${AL.esc(r.nickname || '-')}</div><div class="mono muted" style="font-size:11.5px">${AL.esc(r.email)}</div></td>
+              <td class="muted" style="font-size:12px;max-width:320px">${AL.esc(r.reason || '-')}${r.review_note ? `<div class="muted" style="font-size:11px;margin-top:3px">备注：${AL.esc(r.review_note)}</div>` : ''}</td>
+              <td>${badge(r.status)}${r.reviewed_at ? `<div class="muted" style="font-size:10.5px;margin-top:3px">${AL.esc(r.reviewer || '')} · ${AL.fmtTime(r.reviewed_at)}</div>` : ''}</td>
+              <td class="muted" style="font-size:12px">${AL.fmtTime(r.created_at)}</td>
+              <td><div class="row gap-6 wrap">
+                ${r.status === 'pending' ? `<button class="btn btn-sm btn-primary" data-reg-approve="${r.id}">通过</button><button class="btn btn-sm btn-danger" data-reg-reject="${r.id}">驳回</button>` : '<span class="muted" style="font-size:12px">已处理</span>'}
+              </div></td>
+            </tr>`).join('') || '<tr><td colspan="5" class="muted center" style="padding:36px">暂无注册申请</td></tr>'}
+          </tbody>
+        </table></div>
+        <div class="pagination"><span>共 ${data.total} 条 · 第 ${data.page} 页</span><button class="btn btn-sm" id="reg-prev" ${regState.page <= 1 ? 'disabled' : ''}>上一页</button><button class="btn btn-sm" id="reg-next" ${regState.page * regState.per_page >= data.total ? 'disabled' : ''}>下一页</button></div>`;
+      box.querySelectorAll('[data-reg-approve]').forEach((b) => b.addEventListener('click', async () => {
+        const id = b.dataset.regApprove;
+        const ov = AL.modal(`<div class="modal-head"><h3>通过注册申请</h3><button class="modal-close" data-close>×</button></div>
+          <p class="muted" style="font-size:13px">通过后将为该邮箱创建正式账号，申请人可直接使用申请时设置的密码登录。</p>
+          <div class="row gap-8"><button class="btn grow" data-close>取消</button><button class="btn btn-primary grow" id="reg-approve-ok">确认通过</button></div>`);
+        ov.querySelector('#reg-approve-ok').addEventListener('click', async () => {
+          try {
+            await AL.api(`/api/v1/admin/registrations/${id}/approve`, { method: 'POST', body: {} });
+            if (ov._close) ov._close(); else ov.remove();
+            AL.toast('已通过该注册申请');
+            load();
+          } catch (e) { AL.toast(e.message, 'err'); }
+        });
+      }));
+      box.querySelectorAll('[data-reg-reject]').forEach((b) => b.addEventListener('click', () => {
+        const id = b.dataset.regReject;
+        const ov = AL.modal(`<div class="modal-head"><h3>驳回注册申请</h3><button class="modal-close" data-close>×</button></div>
+          <div class="field"><label>驳回说明（可选，仅管理员可见）</label><input class="input" id="reg-reject-note" maxlength="200" placeholder="如：用途不明确 / 信息不完整"></div>
+          <div class="row gap-8"><button class="btn grow" data-close>取消</button><button class="btn btn-danger grow" id="reg-reject-ok">确认驳回</button></div>`);
+        ov.querySelector('#reg-reject-ok').addEventListener('click', async () => {
+          try {
+            await AL.api(`/api/v1/admin/registrations/${id}/reject`, { method: 'POST', body: { note: ov.querySelector('#reg-reject-note').value.trim() } });
+            if (ov._close) ov._close(); else ov.remove();
+            AL.toast('已驳回该注册申请');
+            load();
+          } catch (e) { AL.toast(e.message, 'err'); }
+        });
+      }));
+      const prev = box.querySelector('#reg-prev');
+      if (prev) prev.addEventListener('click', () => { regState.page = Math.max(1, regState.page - 1); load(); });
+      const next = box.querySelector('#reg-next');
+      if (next) next.addEventListener('click', () => { regState.page += 1; load(); });
+    };
+    const doSearch = () => {
+      regState.q = body.querySelector('#reg-q').value.trim();
+      regState.status = body.querySelector('#reg-status').value;
+      regState.page = 1;
+      load();
+    };
+    body.querySelector('#reg-search-btn').addEventListener('click', doSearch);
+    body.querySelector('#reg-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
+    body.querySelector('#reg-status').addEventListener('change', doSearch);
     await load();
   }
 
@@ -419,7 +521,7 @@
     const isSuper = me.role === 'superadmin';
     const val = (k) => (s[k] && s[k].value) || {};
     const g = (k, f, d) => { const v = val(k); return v[f] == null ? d : v[f]; };
-    const gh = val('oauth_github'), ld = val('oauth_linuxdo'), smtp = val('smtp');
+    const gh = val('oauth_github'), ld = val('oauth_linuxdo');
     const dlValue = val('download_links');
     let mirrors = Array.isArray(dlValue.mirrors)
       ? dlValue.mirrors.map((m) => ({ label: m.label || '', url: m.url || '', note: m.note || '' }))
@@ -478,12 +580,10 @@
           <div class="field"><label>Favicon URL（可选）</label><input class="input mono" id="set-favicon" value="${AL.esc(g('favicon_url', 'value', ''))}"></div>
         </div>
         <div class="row gap-24 wrap mb-16">
-          <label class="switch"><input type="checkbox" id="set-register-enabled" ${g('register_enabled', 'value', true) ? 'checked' : ''}><span class="track"></span><span>开放注册</span></label>
+          <label class="switch"><input type="checkbox" id="set-register-enabled" ${g('register_enabled', 'value', true) ? 'checked' : ''}><span class="track"></span><span>开放注册申请</span></label>
           <label class="switch"><input type="checkbox" id="set-captcha-enabled" ${g('captcha_enabled', 'value', true) ? 'checked' : ''}><span class="track"></span><span>启用滑块人机验证</span></label>
-          <label class="switch"><input type="checkbox" id="set-email-verification-enabled" ${g('email_verification_enabled', 'value', true) ? 'checked' : ''}><span class="track"></span><span>邮箱验证码验证</span></label>
         </div>
-        <div class="form-grid-2 mb-16"><div class="field"><label>每日注册人数上限</label><input class="input" id="set-register-daily-limit" type="number" min="0" max="1000000" step="1" inputmode="numeric" value="${AL.esc(g('register_daily_limit', 'value', 0))}" aria-describedby="register-limit-hint"><div class="hint" id="register-limit-hint">按自然日（UTC）统计邮箱及第三方注册。设为 0 表示不限制。</div></div></div>
-        <div class="alert alert-info" style="font-size:12px;margin-top:-4px">「邮箱验证码验证」为全局统一开关：关闭后，重置密码与绑定邮箱将不再要求邮箱验证码。关闭会降低账号安全性，请谨慎使用；「滑块人机验证」为独立开关，不受此项影响。</div>
+        <div class="form-grid-2 mb-16"><div class="field"><label>每日注册人数上限</label><input class="input" id="set-register-daily-limit" type="number" min="0" max="1000000" step="1" inputmode="numeric" value="${AL.esc(g('register_daily_limit', 'value', 0))}" aria-describedby="register-limit-hint"><div class="hint" id="register-limit-hint">按自然日（UTC）统计审批通过的账号数量。设为 0 表示不限制。</div></div></div>
         <div class="field"><label>知名邮箱域名白名单（每行或用逗号分隔）</label><textarea class="textarea" id="set-email-whitelist" rows="4">${AL.esc((g('email_whitelist', 'value', []) || []).join('\n'))}</textarea></div>
         <div class="cms-nested mt-16">
           <div class="cms-nested-title">下载配置（可视化）</div>
@@ -505,21 +605,6 @@
       </div>
       ${oauthForm('oauth-github', 'GitHub', gh)}
       ${oauthForm('oauth-linuxdo', 'LinuxDo', ld)}
-      <div class="card mb-16">
-        <div class="row between mb-12"><div class="section-title" style="margin:0">发件服务（SMTP / QQ 邮箱授权码）</div><label class="switch"><input type="checkbox" id="smtp-enabled" ${smtp.enabled ? 'checked' : ''} ${isSuper ? '' : 'disabled'}><span class="track"></span><span>启用 SMTP 发信</span></label></div>
-        ${isSuper ? '' : '<div class="alert alert-warn" style="font-size:12px">仅超级管理员可修改发件服务参数</div>'}
-        <div class="form-grid-3">
-          <div class="field"><label>SMTP 服务器</label><input class="input mono" id="smtp-host" value="${AL.esc(smtp.host || 'smtp.qq.com')}" ${isSuper ? '' : 'disabled'}></div>
-          <div class="field"><label>端口</label><input class="input mono" id="smtp-port" type="number" value="${AL.esc(smtp.port || 465)}" ${isSuper ? '' : 'disabled'}></div>
-          <div class="field"><label>加密方式</label><select class="select" id="smtp-encryption" ${isSuper ? '' : 'disabled'}><option value="ssl" ${(smtp.encryption || 'ssl') === 'ssl' ? 'selected' : ''}>SSL/TLS（465，QQ 邮箱推荐）</option><option value="starttls" ${smtp.encryption === 'starttls' ? 'selected' : ''}>STARTTLS（587）</option></select></div>
-          <div class="field"><label>发件人账号（QQ 邮箱地址）</label><input class="input mono" id="smtp-username" value="${AL.esc(smtp.username || '')}" placeholder="12345678@qq.com" ${isSuper ? '' : 'disabled'}></div>
-          <div class="field"><label>QQ 邮箱授权码 ${smtp.has_auth_code ? '<span class="badge badge-green" style="font-size:10px">已配置</span>' : ''}</label><input class="input mono" id="smtp-auth-code" value="${AL.esc(smtp.auth_code || '')}" placeholder="QQ 邮箱设置 → 账户 → POP3/IMAP 授权码" ${isSuper ? '' : 'disabled'}></div>
-          <div class="field"><label>发件人显示名称</label><input class="input" id="smtp-from-name" value="${AL.esc(smtp.from_name || 'AgentLink 系统通知')}" ${isSuper ? '' : 'disabled'}></div>
-          <div class="field"><label>Reply-To 回复地址（可选）</label><input class="input mono" id="smtp-reply-to" value="${AL.esc(smtp.reply_to || '')}" ${isSuper ? '' : 'disabled'}></div>
-        </div>
-        <div class="alert alert-info" style="font-size:12.5px">授权码与 Client Secret 将加密存储，后台仅脱敏显示。邮件服务用于发送注册、邮箱绑定、密码重置验证码和平台通知。</div>
-        ${isSuper ? `<div class="row gap-8 wrap mt-12"><button class="btn btn-primary btn-sm" id="save-smtp">保存 SMTP 配置</button><input class="input" id="smtp-test-to" placeholder="测试收件邮箱" style="max-width:230px"><button class="btn btn-sm" id="smtp-test-btn">发送测试邮件</button></div><div id="smtp-test-result" class="mt-12"></div>` : ''}
-      </div>
       <p class="muted" style="font-size:12px">当前管理员联系邮箱：<span class="mono">${AL.esc(data.admin_contact_email || '')}</span> · 配置版本会写入 <span class="mono">config_version</span> 缓存热加载</p>`;
     const syncMirrorFields = () => {
       body.querySelectorAll('[data-mirror-field]').forEach((el) => {
@@ -566,7 +651,6 @@
         favicon_url: body.querySelector('#set-favicon').value.trim(),
         register_enabled: body.querySelector('#set-register-enabled').checked,
         captcha_enabled: body.querySelector('#set-captcha-enabled').checked,
-        email_verification_enabled: body.querySelector('#set-email-verification-enabled').checked,
         register_daily_limit: Number(body.querySelector('#set-register-daily-limit').value || 0),
         email_whitelist: wl,
         download_links: dl,
@@ -598,32 +682,6 @@
         await AL.renderAdmin(root, 'settings');
       } catch (e) { AL.toast(e.message, 'err'); }
     }));
-    const saveSmtp = body.querySelector('#save-smtp');
-    if (saveSmtp) saveSmtp.addEventListener('click', async () => {
-      const payload = {
-        smtp: {
-          enabled: body.querySelector('#smtp-enabled').checked,
-          host: body.querySelector('#smtp-host').value.trim(),
-          port: Number(body.querySelector('#smtp-port').value || 465),
-          encryption: body.querySelector('#smtp-encryption').value,
-          username: body.querySelector('#smtp-username').value.trim(),
-          auth_code: body.querySelector('#smtp-auth-code').value.trim(),
-          from_name: body.querySelector('#smtp-from-name').value.trim(),
-          reply_to: body.querySelector('#smtp-reply-to').value.trim(),
-        },
-      };
-      try { await AL.api('/api/v1/admin/settings', { method: 'PUT', body: payload }); AL.toast('SMTP 配置已保存并热生效'); await AL.renderAdmin(root, 'settings'); } catch (e) { AL.toast(e.message, 'err'); }
-    });
-    const testBtn = body.querySelector('#smtp-test-btn');
-    if (testBtn) testBtn.addEventListener('click', async () => {
-      const to = body.querySelector('#smtp-test-to').value.trim();
-      const box = body.querySelector('#smtp-test-result');
-      box.innerHTML = '<span class="muted">发送中…</span>';
-      try {
-        const res = await AL.api('/api/v1/admin/smtp/test', { method: 'POST', body: { to } });
-        box.innerHTML = `<div class="alert ${res.ok ? 'alert-success' : 'alert-error'}" style="font-size:12.5px">${AL.esc(res.message)}</div>`;
-      } catch (e) { box.innerHTML = `<div class="alert alert-error" style="font-size:12.5px">${AL.esc(e.message)}</div>`; }
-    });
   }
 
   // ---------------------------------------------------------------------------

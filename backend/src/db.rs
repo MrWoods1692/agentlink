@@ -43,6 +43,18 @@ pub async fn init_db(path: &str) -> Result<SqlitePool, Box<dyn std::error::Error
         .execute(&pool)
         .await;
     migrate_page_configs_no_version(&pool).await?;
+    // 注册改为申请审批制、并移除邮箱验证码/邮件发件能力后，旧的验证码表与配置项不再需要。
+    let _ = sqlx::raw_sql("DROP TABLE IF EXISTS verification_codes;")
+        .execute(&pool)
+        .await;
+    sqlx::query("DELETE FROM site_settings WHERE key IN ('email_verification_enabled', 'smtp')")
+        .execute(&pool)
+        .await?;
+    // Seed defaults BEFORE writing migration markers: seed_settings only runs on an empty
+    // table, so writing any setting here first would skip every default on a fresh database.
+    seed_user_types(&pool).await?;
+    seed_settings(&pool).await?;
+    migrate_auth_register_copy_v106(&pool).await?;
     // Insert new defaults even when an existing installation already has settings.
     set_setting(&pool, "register_daily_limit", &json!(0), false, true, None).await?;
     Ok(pool)
@@ -293,10 +305,6 @@ async fn delete_user_with_related(
         .execute(pool)
         .await?;
     if let Some(email) = email {
-        sqlx::query("DELETE FROM verification_codes WHERE email = ?")
-            .bind(email)
-            .execute(pool)
-            .await?;
         sqlx::query("DELETE FROM login_failures WHERE email = ?")
             .bind(email)
             .execute(pool)
@@ -508,7 +516,6 @@ async fn seed_settings(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Erro
         ("favicon_url", json!("")),
         ("register_enabled", json!(true)),
         ("captcha_enabled", json!(true)),
-        ("email_verification_enabled", json!(true)),
         ("email_whitelist", json!(DEFAULT_EMAIL_WHITELIST)),
         ("download_links", json!({
             "windows_x64": "https://github.com/MrWoods1692/agentlink/releases/latest/download/agentlink-x86_64-pc-windows-msvc.exe",
@@ -546,16 +553,6 @@ async fn seed_settings(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Erro
             "authorize_url": "https://connect.linux.do/oauth2/authorize",
             "token_url": "https://connect.linux.do/oauth2/token",
             "userinfo_url": "https://connect.linux.do/api/user"
-        })),
-        ("smtp", json!({
-            "enabled": false,
-            "host": "smtp.qq.com",
-            "port": 465,
-            "encryption": "ssl",
-            "username": "",
-            "auth_code": "",
-            "from_name": "AgentLink 系统通知",
-            "reply_to": ""
         })),
     ];
     for (k, v) in private_defaults {
@@ -684,14 +681,52 @@ fn default_pages() -> Vec<(&'static str, &'static str, Value)> {
             "banned_template": "您的账号已被管理员封禁，如需申请解封，请联系管理员邮箱：{admin_email}"
         })),
         ("auth", "register", json!({
-            "title": "创建 AgentLink 账号",
-            "subtitle": "注册即可免费使用全部功能，不限设备数量。",
+            "title": "申请 AgentLink 账号",
+            "subtitle": "AgentLink 采用申请审批制：提交申请后由管理员审核，通过后即可登录使用。",
             "password_hint": "密码需 10–64 位，至少包含大写字母、小写字母、数字、特殊符号中的 3 类；禁止弱密码、连续字符、键盘序列以及包含邮箱前缀。"
         })),
         ("legal", "terms", json!({"title": "用户协议", "updated": "2026-12-01", "body_md": "# 用户协议\n\n欢迎使用 AgentLink。\n\n## 1. 服务说明\n\nAgentLink 提供面向 AI Agent 的远程终端控制与分布式中继服务。本平台全部功能免费，不限制设备数量。\n\n## 2. 账号与安全\n\n- 你应妥善保管 Device Key 与账号凭证。每个 Key 严格绑定一台设备。\n- 禁止利用本服务从事任何违反法律法规的活动。\n- 平台有权对违规账号执行封禁，并通过管理员邮箱提供申诉渠道。\n\n## 3. 中继贡献\n\n- 贡献中继带宽完全出于自愿，可随时在 CLI 中关闭。\n- 禁止通过自刷流量等方式操纵贡献值排行榜。\n\n## 4. 免责声明\n\n本服务按「现状」提供，不对因使用或无法使用本服务造成的损失承担责任。"})),
         ("legal", "privacy", json!({"title": "隐私政策", "updated": "2026-12-01", "body_md": "# 隐私政策\n\n我们高度重视你的隐私。\n\n## 1. 我们收集的信息\n\n- 账号信息：邮箱、昵称、加密后的密码哈希（Argon2id）。\n- 设备画像：主机名、系统版本、硬件规格与负载摘要。\n- 中继节点仅存储城市级脱敏坐标，绝不展示真实公网 IP 或精确地址。\n\n## 2. 我们不存储的内容\n\n- 你的 Shell 命令与输出仅保存在本地设备，平台不持久化全量 Shell 历史。\n- 中继节点仅转发密文，无法解密任何载荷。\n\n## 3. 数据安全\n\n- 全链路 TLS 传输，敏感配置使用 AES-256-GCM 加密存储。\n- 端到端加密采用 X25519 密钥交换 + ChaCha20-Poly1305。"})),
         ("legal", "rules", json!({"title": "使用规范", "updated": "2026-12-01", "body_md": "# 使用规范\n\n1. 不得利用 AgentLink 对未授权设备执行任何操作。\n2. 不得将 Device Key 泄露给不可信第三方；启用 ACL 白名单可进一步降低风险。\n3. 不得攻击、滥用官方或社区中继节点。\n4. 贡献中继节点时请合理设置带宽上限，避免影响自身网络。\n5. 违反上述规范可能导致账号被封禁，封禁后可联系管理员邮箱申请解封。"})),
     ]
+}
+
+/// Registration switched from instant sign-up to admin-approved applications. Refresh the
+/// default register page copy in existing databases, but never override custom CMS edits.
+async fn migrate_auth_register_copy_v106(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
+    if get_setting_value(pool, "auth_register_copy_v106").await.is_some() {
+        return Ok(());
+    }
+    if let Some(row) = sqlx::query("SELECT id, content_json FROM page_configs WHERE page_slug = 'auth' AND section_key = 'register'")
+        .fetch_optional(pool)
+        .await?
+    {
+        let id: String = sqlx::Row::get(&row, "id");
+        let raw: String = sqlx::Row::get(&row, "content_json");
+        if let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(&raw) {
+            let title = obj.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+            let subtitle = obj.get("subtitle").and_then(Value::as_str).unwrap_or("").to_string();
+            let mut changed = false;
+            if title == "创建 AgentLink 账号" {
+                obj.insert("title".into(), json!("申请 AgentLink 账号"));
+                changed = true;
+            }
+            if subtitle.starts_with("注册即可免费使用全部功能") {
+                obj.insert("subtitle".into(), json!("AgentLink 采用申请审批制：提交申请后由管理员审核，通过后即可登录使用。"));
+                changed = true;
+            }
+            if changed {
+                sqlx::query("UPDATE page_configs SET content_json = ?, updated_at = ? WHERE id = ?")
+                    .bind(Value::Object(obj).to_string())
+                    .bind(now())
+                    .bind(&id)
+                    .execute(pool)
+                    .await?;
+            }
+        }
+    }
+    set_setting(pool, "auth_register_copy_v106", &json!(true), false, false, None).await?;
+    Ok(())
 }
 
 async fn seed_pages(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {

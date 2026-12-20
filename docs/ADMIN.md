@@ -25,7 +25,8 @@ AgentLink 有两套互相独立的属性：
 | 封禁 / 解封 / 踢下线用户、调整用户类型、强制解绑异常 Key | ✅（不能封禁超级管理员；管理员账号仅超级管理员可封禁） | ✅（不能封禁超级管理员，也不能封禁自己） |
 | 保存全站基础配置、邮箱白名单、下载链接、页面 CMS、公告 | ✅ | ✅ |
 | 调整用户角色（`user / admin / superadmin`）、新增/修改/删除用户类型 | ❌ | ✅ |
-| 修改 OAuth（GitHub / LinuxDo）Client Secret 与回调地址、SMTP / QQ 邮箱授权码并发测试邮件 | ❌（界面只读） | ✅ |
+| 审核注册申请（通过 / 驳回） | ✅ | ✅ |
+| 修改 OAuth（GitHub / LinuxDo）Client Secret 与回调地址 | ❌（界面只读） | ✅ |
 
 - 初始账号为 `superadmin` + 管理员用户类型。
 - 系统禁止撤销最后一个超级管理员；`free` 与 `admin` 两个内置用户类型不可删除；仍被用户使用的用户类型不可删除。
@@ -37,7 +38,7 @@ AgentLink 有两套互相独立的属性：
 
 1. 使用管理员账号登录官网：<http://127.0.0.1:8080/#/login>
 2. 登录后点击左下角侧栏的「管理后台」，或直接访问 `/#/admin`（默认进入概览）。
-3. 后台左侧导航包含 8 个模块：概览、用户管理、公告管理、站点配置、页面 CMS、用户类型、中继节点、审计日志。
+3. 后台左侧导航包含 9 个模块：概览、用户管理、注册审批、公告管理、站点配置、页面 CMS、用户类型、中继节点、审计日志。
 
 ### 2.1 创建第一位管理员（显式配置，无默认账号）
 
@@ -53,7 +54,7 @@ AGENTLINK_ADMIN_PASSWORD='你的强密码'
 
 服务启动时会检查：若不存在相同邮箱或用户名的账号，则创建 `superadmin` + 管理员用户类型的账号；若已存在则跳过，不会覆盖任何现有账号。密码必须满足站点密码策略（10–64 位、至少 3 类字符、非常见弱密码/连续序列、不含邮箱前缀）。日志只记录创建动作，不会打印密码。
 
-如果启动时没有设置这些变量，可以通过官网自助注册一个普通账号，再由已有超级管理员在「用户管理 → 详情」中提升角色；若数据库中尚无任何管理员，可临时设置上述环境变量后重启服务创建。
+如果启动时没有设置这些变量，可以通过官网提交注册申请，由管理员在「注册审批」中通过后再在「用户管理 → 详情」中提升角色；若数据库中尚无任何管理员，可临时设置上述环境变量后重启服务创建。
 
 **安全操作**：请不要把管理员密码写入仓库或提交到 Git。设置后请将密码保存在离线密码管理器中，并按需在「账号与安全」中修改；修改后其他会话全部失效。
 
@@ -70,6 +71,17 @@ AGENTLINK_ADMIN_PASSWORD='你的强密码'
 - **在线中继节点**：在线总数、官方节点数、社区节点数、实时汇总带宽（Mbps）。
 - **近 14 天转发流量趋势**：每日原始转发流量（柱）与有效转发流量（渐变柱 + 数值）。
 - **最近审计事件**：最新 12 条管理员或安全关键操作，可点击「全部」跳转审计日志。
+- **待审批申请**：存在待审核的注册申请时，概览会显示待审批数量，点击即可进入「注册审批」。
+
+### 3.1 注册审批
+
+AgentLink 采用申请制注册：新用户在官网提交注册申请（邮箱、昵称、密码、可选申请说明）后不会立即创建账号，也无法登录；需要管理员在「管理后台 → 注册审批」中审核。
+
+- **待审批**：列表默认只显示待审批的申请，可搜索邮箱 / 昵称，或切换查看已通过 / 已驳回 / 全部。
+- **通过**：点击「通过」并确认后，系统为该邮箱创建正式账号，申请人使用申请时设置的密码即可登录；同一邮箱存在待审批申请时不可重复提交，已处理的申请不可重复审批。
+- **驳回**：点击「驳回」，可填写仅管理员可见的驳回说明；被驳回的申请不会创建账号。
+- **每日上限**：站点配置中的「每日注册人数上限」按自然日（UTC）统计审批通过的账号数量，设为 0 表示不限制；达到上限后审批会返回 `429 DAILY_REGISTRATION_LIMIT`。
+- **接口**：`GET /api/v1/admin/registrations?status=pending|approved|rejected&q=&page=&per_page=`、`POST /api/v1/admin/registrations/{id}/approve`（body 可选 `{"user_type_id": 1}`）、`POST /api/v1/admin/registrations/{id}/reject`（body `{"note": "..."}`）。
 
 ---
 
@@ -177,9 +189,9 @@ AGENTLINK_ADMIN_PASSWORD='你的强密码'
 | 站点标语 `site_tagline` | 页脚与首页副文案 |
 | SEO 标题 / 关键词 / 描述 | 写入首页 `<title>` 与 `meta` |
 | 品牌 Logo URL / Favicon URL | 预留配置项；当前站点使用内置 `web/assets/logo.svg` 图标 |
-| 开放注册 | 关闭后注册接口返回 `403 REGISTER_DISABLED` |
-| 启用滑块人机验证 | 关闭后注册/登录/重置密码/绑定邮箱不再要求滑块（不建议在生产关闭） |
-| 知名邮箱白名单 | 每行或用逗号分隔域名，如 `gmail.com`、`qq.com`、`163.com`；注册与绑定新邮箱均校验，并内置临时邮箱黑名单 |
+| 开放注册申请 | 关闭后注册申请接口返回 `403 REGISTER_DISABLED`，注册页提示暂未开放 |
+| 启用滑块人机验证 | 关闭后注册申请与登录不再要求滑块（不建议在生产关闭） |
+| 知名邮箱白名单 | 每行或用逗号分隔域名，如 `gmail.com`、`qq.com`、`163.com`；提交注册申请时校验，并内置临时邮箱黑名单 |
 | CLI 下载地址与版本 | 后台全表单可视化配置：版本号、Windows 安装器（x64/arm64）、各平台便携版地址，以及网盘/备用线路列表（名称、链接、备注）；无需编辑 JSON。对应键为 `version`、`windows_x64`（CLI 自更新使用的便携版）、`windows_arm64`、`windows_installer_x64`、`windows_installer_arm64`、`macos_intel`、`macos_arm64`、`linux_x64`、`linux_arm64`、`mirrors`（留空则前台不展示网盘区块） |
 
 ### 6.2 OAuth 第三方登录（仅超级管理员可改）
@@ -195,23 +207,9 @@ AGENTLINK_ADMIN_PASSWORD='你的强密码'
   - GitHub：`https://github.com/login/oauth/authorize`、`https://github.com/login/oauth/access_token`、`https://api.github.com/user`，Scope `read:user user:email`。
   - LinuxDo：`https://connect.linux.do/oauth2/authorize`、`https://connect.linux.do/oauth2/token`、`https://connect.linux.do/api/user`，Scope `read`。
 - 启用后登录 / 注册页自动显示第三方登录按钮；用户在「账号与安全」中可绑定或解绑（账号至少保留一种可用登录方式；同一第三方账号只能绑定一个平台用户；已存在的未绑定邮箱会自动关联）。
+- 首次使用第三方登录不会自动创建账号：未注册用户需先在官网提交注册申请，审核通过并登录后，再在「账号与安全」中绑定第三方账号。
 
-### 6.3 SMTP / QQ 邮箱发信（仅超级管理员可改）
-
-用于发送密码重置验证码、绑定新邮箱验证码与平台通知。
-
-| 字段 | 说明 |
-| :--- | :--- |
-| 启用 SMTP 发信 | 关闭或参数不完整时不实际发信，验证码在接口响应中以开发模式返回（仅适合开发/内网测试） |
-| SMTP 服务器 / 端口 | QQ 邮箱默认 `smtp.qq.com`、`465` |
-| 加密方式 | `SSL/TLS`（465，QQ 邮箱推荐）或 `STARTTLS`（587） |
-| 发件人账号 | 完整邮箱地址（如 `12345678@qq.com`） |
-| 授权码 | QQ 邮箱「设置 → 账户 → POP3/IMAP/SMTP 服务」生成的授权码，**不是**登录密码 |
-| 发件人显示名称 / Reply-To | 可选 |
-
-**测试邮件操作**：保存配置后，在「发送测试邮件」输入框填写收件邮箱，点击「发送测试邮件」。成功会提示「测试邮件已发送，请查收」；失败会返回具体错误（如授权码错误、网络不可达、TLS 握手失败）。测试动作写入审计日志。
-
-> 安全：Client Secret 与 SMTP 授权码使用 `AGENTLINK_MASTER_KEY` 派生的 AES-256-GCM 密钥加密后存入 `site_settings`。**生产环境必须修改 `AGENTLINK_MASTER_KEY` 并妥善保管**；更换主密钥后旧密文将无法解密，需要重新填写 OAuth Secret 与 SMTP 授权码。
+> 安全：OAuth Client Secret 使用 `AGENTLINK_MASTER_KEY` 派生的 AES-256-GCM 密钥加密后存入 `site_settings`。**生产环境必须修改 `AGENTLINK_MASTER_KEY` 并妥善保管**；更换主密钥后旧密文将无法解密，需要重新填写 OAuth Secret。
 
 ---
 
@@ -298,9 +296,10 @@ AGENTLINK_ADMIN_PASSWORD='你的强密码'
 
 | 事件 | 说明 |
 | :--- | :--- |
-| `user.register` / `auth.login_failed` / `auth.password_reset` / `auth.reset_code_requested` / `account.*` / `oauth.bind` / `oauth.unbind` | 注册、登录失败、重置密码、邮箱/资料/密码与第三方绑定等账号安全事件（`account.profile_updated`、`account.email_bound`、`account.primary_email_changed`、`account.email_removed`、`account.password_changed`、`account.avatar_updated`） |
+| `user.register_requested` / `admin.registration_approved` / `admin.registration_rejected` | 注册申请提交、管理员通过 / 驳回 |
+| `auth.login_failed` / `account.*` / `oauth.bind` / `oauth.unbind` | 登录失败、资料 / 邮箱 / 密码与第三方绑定等账号安全事件（`account.profile_updated`、`account.primary_email_changed`、`account.email_removed`、`account.password_changed`、`account.avatar_updated`） |
 | `admin.user_ban` / `admin.user_unban` / `admin.user_kick` / `admin.user_type_changed` / `admin.role_changed` / `admin.key_unbind` | 用户处置与权限调整 |
-| `admin.settings_updated` / `admin.smtp_test` | 配置修改与邮件测试 |
+| `admin.settings_updated` | 站点配置修改 |
 | `admin.page_saved` | CMS 页面配置保存 |
 | `admin.announcement_created` / `admin.announcement_updated` / `admin.announcement_status` / `admin.announcement_deleted` | 公告增删改与上下线 |
 | `admin.user_type_created` / `admin.user_type_updated` / `admin.user_type_deleted` | 用户类型维护 |
@@ -316,13 +315,13 @@ AGENTLINK_ADMIN_PASSWORD='你的强密码'
 
 ## 11. 服务部署与安全清单
 
-- **生产主密钥**：启动前设置高强度随机值 `AGENTLINK_MASTER_KEY`（如 32 字节以上随机串），并离线备份；更换后需重新填写 OAuth Secret 与 SMTP 授权码。
+- **生产主密钥**：启动前设置高强度随机值 `AGENTLINK_MASTER_KEY`（如 32 字节以上随机串），并离线备份；更换后需重新填写 OAuth Secret。
 - **HTTPS**：建议使用 Nginx/Caddy 终止 TLS 并反向代理到 `127.0.0.1:8080`，同时设置 `AGENTLINK_COOKIE_SECURE=1` 与正确的 `AGENTLINK_PUBLIC_URL`。
 - **公网入口探测**：生产环境不要设置 `AGENTLINK_ALLOW_PRIVATE_PROBE`，以保持对回环地址、内网段与云元数据地址的 SSRF 拦截。
-- **管理员凭证**：系统没有默认管理员或默认密码；上线前通过 `AGENTLINK_ADMIN_*` 显式创建第一位管理员，并离线保存密码；如需换绑管理员邮箱，在「账号与安全」中绑定新邮箱并设为主邮箱，再解绑旧邮箱。
+- **管理员凭证**：系统没有默认管理员或默认密码；上线前通过 `AGENTLINK_ADMIN_*` 显式创建第一位管理员，并离线保存密码；如需换绑管理员邮箱或重置密码，请由其他超级管理员在数据库中人工处理。
 - **数据备份**：默认数据位于 `data/agentlink.db`（SQLite，WAL 模式）与 `data/avatars/`；备份前可短暂停服或使用 SQLite 在线备份工具。
 - **密码策略**：系统强制管理员与普通用户新密码均满足：10–64 位、至少包含大写/小写/数字/特殊字符中的 3 类、不含 4 位重复字符、不含 5 位连续递增/递减序列、不命中常见弱密码与键盘序列、不等于邮箱且不包含邮箱前缀。
-- **管理员自身被误操作**：系统不允许封禁超级管理员、不允许封禁自己、不允许撤销最后一个超级管理员；若唯一超级管理员忘记密码且无法通过邮箱重置，可在开发环境重置数据库或手动修改 `users.password_hash`（Argon2id 哈希）恢复。
+- **管理员自身被误操作**：系统不允许封禁超级管理员、不允许封禁自己、不允许撤销最后一个超级管理员；若唯一超级管理员忘记密码，可在开发环境重置数据库或手动修改 `users.password_hash`（Argon2id 哈希）恢复。
 
 ---
 
@@ -331,11 +330,11 @@ AGENTLINK_ADMIN_PASSWORD='你的强密码'
 **Q：管理后台入口在哪里？**
 A：用管理员账号登录后，控制台左侧栏底部「管理后台」；或直接访问 `/#/admin`。
 
-**Q：普通管理员看不到 OAuth / SMTP 的保存按钮？**
-A：这是按角色限制的：这两类敏感配置仅 `superadmin` 可修改，界面为只读展示。请使用超级管理员账号操作或先提升角色。
+**Q：普通管理员看不到 OAuth 的保存按钮？**
+A：这是按角色限制的：OAuth 敏感配置仅 `superadmin` 可修改，界面为只读展示。请使用超级管理员账号操作或先提升角色。
 
 **Q：修改配置后需要重启服务吗？**
-A：不需要。全站配置、页面 CMS、公告、用户类型、OAuth 与 SMTP 参数保存后均立即生效（热加载）。修改 `.env`/环境变量（如 `AGENTLINK_MASTER_KEY`、`PORT`）才需要重启。
+A：不需要。全站配置、页面 CMS、公告、用户类型、OAuth 参数保存后均立即生效（热加载）。修改 `.env`/环境变量（如 `AGENTLINK_MASTER_KEY`、`PORT`）才需要重启。
 
 **Q：封禁用户后如何告知对方管理员邮箱？**
 A：封禁弹窗、API 错误包（`admin_email`）、CLI 终端提示与 Web Terminal 提示均会读取「站点配置 → 管理员联系邮箱」。修改该配置后立即生效。

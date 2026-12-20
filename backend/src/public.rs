@@ -72,7 +72,6 @@ pub async fn public_site_config(state: &AppState) -> Value {
         "favicon_url",
         "register_enabled",
         "captcha_enabled",
-        "email_verification_enabled",
         "email_whitelist",
         "download_links",
     ];

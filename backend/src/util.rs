@@ -411,15 +411,6 @@ pub async fn get_setting_value(pool: &sqlx::SqlitePool, key: &str) -> Option<Val
     serde_json::from_str(&raw).ok()
 }
 
-/// 全局开关：是否需要通过邮箱验证码进行身份验证（重置密码、绑定邮箱）。
-/// 默认开启；只有显式设置为 false 时才关闭，避免旧环境缺少该设置时误关闭。
-pub async fn email_verification_enabled(pool: &sqlx::SqlitePool) -> bool {
-    !matches!(
-        get_setting_value(pool, "email_verification_enabled").await,
-        Some(Value::Bool(false))
-    )
-}
-
 pub async fn set_setting(
     pool: &sqlx::SqlitePool,
     key: &str,

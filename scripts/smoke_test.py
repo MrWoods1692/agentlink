@@ -244,18 +244,57 @@ def main():
     rc, out = run_cli(home_a, ["relay", "status"])
     check("cli relay status", rc == 0 and "Smoke Test Node" in out, out[-500:])
 
-    # Register a normal user with captcha & password reset flow
+    # Register = application + admin approval (no mailbox verification code / SMTP)
     test_email = f"smoke{int(time.time())}@gmail.com"
     user = Client()
     token = solve_captcha(user, "register")
-    st, reg = user.req("POST", "/api/v1/auth/register", {"email": test_email, "password": "Harbor!Quartz2026", "nickname": "SmokeUser", "captcha_token": token})
-    check("register normal user", st == 201 and reg.get("user", {}).get("email") == test_email, f"{st} {reg}")
-    user.csrf = reg.get("csrf_token")
+    st, reg = user.req("POST", "/api/v1/auth/register", {"email": test_email, "password": "Harbor!Quartz2026", "nickname": "SmokeUser", "reason": "smoke test", "captcha_token": token})
+    check("register request accepted", st == 202 and reg.get("status") == "pending", f"{st} {reg}")
+    st, me_before = user.req("GET", "/api/v1/auth/me")
+    check("pending applicant cannot login", st == 401, f"{st} {me_before}")
+    st, pend = admin.req("GET", "/api/v1/admin/registrations?status=pending&q=" + test_email)
+    reqs = [r for r in pend.get("requests", []) if r["email"] == test_email]
+    check("pending registration listed", st == 200 and len(reqs) == 1, f"{st} {pend}")
+    reg_id = reqs[0]["id"] if reqs else ""
+    st, appr = admin.req("POST", f"/api/v1/admin/registrations/{reg_id}/approve", {})
+    check("admin approve registration", st == 200 and appr.get("ok") is True, f"{st} {appr}")
+    st, login_after = user.req("POST", "/api/v1/auth/login", {"email": test_email, "password": "Harbor!Quartz2026"})
+    check("approved applicant can login", st == 200 and login_after.get("user", {}).get("nickname") == "SmokeUser", f"{st} {login_after}")
+    user.csrf = login_after.get("csrf_token")
     st, me = user.req("GET", "/api/v1/auth/me")
     check("registered user me", st == 200 and me.get("user", {}).get("nickname") == "SmokeUser", str(st))
-    user_id = reg.get("user", {}).get("id")
+    user_id = login_after.get("user", {}).get("id")
+    st, again = admin.req("POST", f"/api/v1/admin/registrations/{reg_id}/approve", {})
+    check("duplicate approval rejected", st == 409 and again.get("error") == "REQUEST_REVIEWED", f"{st} {again}")
 
-    # weak password rejected
+    # rejected application does not create an account
+    rejected_email = f"smoke-reject{int(time.time())}@gmail.com"
+    rejected = Client()
+    token = solve_captcha(rejected, "register")
+    st, rj = rejected.req("POST", "/api/v1/auth/register", {"email": rejected_email, "password": "Harbor!Quartz2026", "nickname": "RejectUser", "captcha_token": token})
+    st, pend2 = admin.req("GET", "/api/v1/admin/registrations?status=pending&q=" + rejected_email)
+    r2 = next((r for r in pend2.get("requests", []) if r["email"] == rejected_email), None)
+    if r2:
+        st, rej = admin.req("POST", f"/api/v1/admin/registrations/{r2['id']}/reject", {"note": "smoke reject"})
+        check("admin reject registration", st == 200 and rej.get("ok") is True, f"{st} {rej}")
+    else:
+        check("admin reject registration", False, str(pend2))
+    st, rl = rejected.req("POST", "/api/v1/auth/login", {"email": rejected_email, "password": "Harbor!Quartz2026"})
+    check("rejected applicant cannot login", st == 401, f"{st} {rl}")
+
+    # mailbox verification codes & SMTP were removed
+    st, rs = user.req("POST", "/api/v1/auth/reset/send", {"email": test_email})
+    check("reset/send endpoint removed", st == 404, f"{st} {rs}")
+    st, rc2 = user.req("POST", "/api/v1/auth/reset/confirm", {"email": test_email, "new_password": "NewHarbor@2027!"})
+    check("reset/confirm endpoint removed", st == 404, f"{st} {rc2}")
+    st, eb = user.req("POST", "/api/v1/account/emails/request", {"email": "x@gmail.com"})
+    check("email bind request removed", st == 404, f"{st} {eb}")
+    st, ev = user.req("POST", "/api/v1/account/emails/verify", {"email": "x@gmail.com"})
+    check("email bind verify removed", st == 404, f"{st} {ev}")
+    st, st_ = admin.req("POST", "/api/v1/admin/smtp/test", {"to": test_email})
+    check("smtp test endpoint removed", st == 404, f"{st} {st_}")
+
+    # weak password rejected (logged in user changing password)
     st, weak = user.req("PUT", "/api/v1/account/password", {"old_password": "Harbor!Quartz2026", "new_password": "1234567890"})
     check("weak password rejected", st == 400 and weak.get("error") == "WEAK_PASSWORD", f"{st} {weak}")
 
@@ -276,18 +315,6 @@ def main():
     st, ban_again = admin.req("POST", f"/api/v1/admin/users/{user_id}/ban", {"reason": "x"})
     st, unban = admin.req("POST", f"/api/v1/admin/users/{user_id}/unban")
     check("admin unban user", st == 200, f"{st} {unban}")
-
-    # password reset flow (captcha + code)
-    c2 = Client()
-    token = solve_captcha(c2, "reset_pwd")
-    st, rs = c2.req("POST", "/api/v1/auth/reset/send", {"email": test_email, "captcha_token": token})
-    check("reset send code", st == 200 and rs.get("dev_code"), f"{st} {rs}")
-    code = rs.get("dev_code", "")
-    st, rc2 = c2.req("POST", "/api/v1/auth/reset/confirm", {"email": test_email, "code": code, "new_password": "NewHarbor@2027!"})
-    check("reset confirm password", st == 200, f"{st} {rc2}")
-    c3 = Client()
-    st, relogin = c3.req("POST", "/api/v1/auth/login", {"email": test_email, "password": "NewHarbor@2027!"})
-    check("login with reset password", st == 200, f"{st} {relogin}")
 
     # admin announcements CRUD + public visibility
     st, ann = admin.req("POST", "/api/v1/admin/announcements", {"title": "Smoke 公告 <script>alert(1)</script>", "content_md": "**smoke** body <img src=x onerror=alert(1)>", "category": "system", "level": "urgent", "placements": ["banner", "console"], "target_scope": "all", "is_pinned": True, "status": "published"})

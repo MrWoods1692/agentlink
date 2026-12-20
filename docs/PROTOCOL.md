@@ -120,14 +120,22 @@
 | 分组 | 路径 |
 | :--- | :--- |
 | 滑块验证 | `POST /api/v1/captcha/slider/challenge`、`POST /api/v1/captcha/slider/verify` |
-| 认证 | `POST /api/v1/auth/{register,login,logout,reset/send,reset/confirm}`、`GET /api/v1/auth/me`、`GET /api/v1/auth/oauth/{github,linuxdo}/{start,callback}` |
-| 账号 | `GET/POST /api/v1/account/emails*`、`PUT /api/v1/account/{profile,password}`、`POST /api/v1/account/avatar`、`GET/DELETE /api/v1/account/oauth*`、`GET /api/v1/account/sessions` |
+| 认证 | `POST /api/v1/auth/{register,login,logout}`、`GET /api/v1/auth/me`、`GET /api/v1/auth/oauth/{github,linuxdo}/{start,callback}`；`register` 提交注册申请（返回 `202 {"ok":true,"status":"pending"}`，不创建账号、不发放会话，需管理员审批） |
+| 账号 | `GET /api/v1/account/emails`、`POST /api/v1/account/emails/{id}/{primary,remove}`、`PUT /api/v1/account/{profile,password}`、`POST /api/v1/account/avatar`、`GET/DELETE /api/v1/account/oauth*`、`GET /api/v1/account/sessions` |
 | Key/设备 | `GET/POST /api/v1/keys`、`PATCH/DELETE /api/v1/keys/{id}`、`POST /api/v1/keys/{id}/{reset,unbind}`、`GET/PUT /api/v1/keys/{id}/acl`、`GET /api/v1/keys/{id}/telemetry`、`POST /api/v1/keys/{id}/logs/pull`、`GET /api/v1/keys/{id}/usage` |
 | 设备侧 | `POST /api/v1/devices/bind`、`POST /api/v1/devices/public-endpoint`、`POST /api/v1/devices/public-endpoint/clear`、`GET /api/v1/device/overview`、`GET /api/v1/device/relay-status` |
 | 中继 | `POST /api/v1/relay/{heartbeat,traffic}`、`GET /api/v1/relay/nearest`、`GET /api/v1/relay/my`、`PATCH /api/v1/relay/my/{id}`、`GET /api/v1/public/relay-map`、`GET /api/v1/public/leaderboard?period=all|month` |
 | 公开 | `GET /api/v1/public/{site-config,stats,pages/{slug},announcements}` |
 | 公告 | `GET /api/v1/announcements`、`POST /api/v1/announcements/{id}/read` |
-| 管理后台 | `/api/v1/admin/{overview,users,users/{id}/*,keys/{id}/unbind,user-types,settings,smtp/test,pages,pages/{slug}*,announcements,announcements/{id}*,relays,relays/{id}*,audit}` |
+| 管理后台 | `/api/v1/admin/{overview,users,users/{id}/*,keys/{id}/unbind,user-types,settings,registrations,registrations/{id}/*,pages,pages/{slug}*,announcements,announcements/{id}*,relays,relays/{id}*,audit}` |
+
+注册申请与审批（不再有邮箱验证码 / 密码重置接口）：
+
+- `POST /api/v1/auth/register` body `{email, password, nickname, reason?, captcha_token?}`：校验邮箱白名单、密码策略、滑块人机验证后写入 `registration_requests(status='pending')`，返回 `202 {"ok":true,"status":"pending","message":"注册申请已提交，管理员审核通过后即可登录"}`。同邮箱已有待审批申请返回 `409 REGISTER_PENDING`，已注册返回 `409 EMAIL_TAKEN`。
+- `GET /api/v1/admin/registrations?status=pending|approved|rejected&q=&page=&per_page=`：管理员查看申请列表。
+- `POST /api/v1/admin/registrations/{id}/approve` body 可选 `{user_type_id}`：通过后创建 `users(status='active')` 与主邮箱记录，写入审计 `admin.registration_approved`；重复审批返回 `409 REQUEST_REVIEWED`；每日注册人数上限在审批时校验。
+- `POST /api/v1/admin/registrations/{id}/reject` body `{note?}`：驳回申请并写入审计 `admin.registration_rejected`。
+- 已移除：`/api/v1/auth/reset/send`、`/api/v1/auth/reset/confirm`、`/api/v1/account/emails/request`、`/api/v1/account/emails/verify`、`/api/v1/admin/smtp/test`，以及设置项 `email_verification_enabled` 与 `smtp`。密码重置由管理员人工处理，已登录用户可在「账号与安全」修改密码。
 
 所有浏览器写操作使用 `al_session` HttpOnly Cookie + `X-CSRF-Token`（由 `/api/v1/auth/me` 返回）；CLI / Agent 使用 `X-Agent-Key` 或调用端签名头，不依赖 Cookie。
 

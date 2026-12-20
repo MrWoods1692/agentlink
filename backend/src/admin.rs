@@ -26,7 +26,9 @@ pub fn admin_routes() -> Router<AppState> {
         .route("/api/v1/admin/user-types", get(list_user_types).post(create_user_type))
         .route("/api/v1/admin/user-types/{id}", put(update_user_type).delete(delete_user_type))
         .route("/api/v1/admin/settings", get(get_settings).put(put_settings))
-        .route("/api/v1/admin/smtp/test", post(smtp_test))
+        .route("/api/v1/admin/registrations", get(list_registrations))
+        .route("/api/v1/admin/registrations/{id}/approve", post(approve_registration))
+        .route("/api/v1/admin/registrations/{id}/reject", post(reject_registration))
         .route("/api/v1/admin/pages", get(list_pages))
         .route("/api/v1/admin/pages/{slug}", put(save_page))
         .route("/api/v1/admin/announcements", get(list_admin_announcements).post(create_announcement))
@@ -62,6 +64,11 @@ async fn overview(
     let community_relays: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM relay_nodes WHERE is_official = 0 AND status = 'online'").fetch_one(&state.pool).await.unwrap_or(0);
     let relay_bandwidth: f64 = sqlx::query_scalar("SELECT COALESCE(SUM(CAST(measured_mbps AS REAL)),0.0) FROM relay_nodes WHERE status = 'online'").fetch_one(&state.pool).await.unwrap_or(0.0);
     let admins: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role IN ('admin','superadmin')").fetch_one(&state.pool).await.unwrap_or(0);
+    let pending_registrations: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM registration_requests WHERE status = 'pending'")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(0);
     let rows = sqlx::query(
         "SELECT stat_date, SUM(raw_bytes_forwarded) AS raw, SUM(valid_bytes_forwarded) AS valid,
                 SUM(self_transfer_excluded_bytes) AS excluded, COALESCE(SUM(CAST(contribution_score AS REAL)), 0.0) AS score
@@ -113,6 +120,7 @@ async fn overview(
         "community_relays": community_relays,
         "relay_bandwidth_mbps": (relay_bandwidth * 10.0).round() / 10.0,
         "admins": admins,
+        "pending_registrations": pending_registrations,
         "traffic_trend": trend,
         "recent_audit": recent_audit,
         "server_time": now(),
@@ -700,14 +708,6 @@ async fn get_settings(State(state): State<AppState>, user: AuthUser) -> ApiResul
                 obj.insert("has_secret".into(), json!(!decrypted.is_empty()));
             }
         }
-        if key == "smtp" {
-            if let Some(obj) = val.as_object_mut() {
-                let sec = obj.get("auth_code").and_then(|v| v.as_str()).unwrap_or("");
-                let decrypted = if sec.starts_with("enc:v1:") { crate::util::decrypt_secret(sec) } else { sec.to_string() };
-                obj.insert("auth_code".into(), json!(mask_secret(&decrypted)));
-                obj.insert("has_auth_code".into(), json!(!decrypted.is_empty()));
-            }
-        }
         out.insert(
             key,
             json!({
@@ -742,8 +742,8 @@ async fn put_settings(
 ) -> ApiResult<Json<Value>> {
     require_admin(&user)?;
     let ip = client_ip(&headers);
-    let sensitive = ["oauth_github", "oauth_linuxdo", "smtp"];
-    let public_keys = ["site_name", "site_tagline", "admin_contact_email", "seo_title", "seo_description", "seo_keywords", "brand_logo_url", "favicon_url", "register_enabled", "register_daily_limit", "captcha_enabled", "email_verification_enabled", "email_whitelist", "download_links"];
+    let sensitive = ["oauth_github", "oauth_linuxdo"];
+    let public_keys = ["site_name", "site_tagline", "admin_contact_email", "seo_title", "seo_description", "seo_keywords", "brand_logo_url", "favicon_url", "register_enabled", "register_daily_limit", "captcha_enabled", "email_whitelist", "download_links"];
     for (key, value) in body.iter() {
         if sensitive.contains(&key.as_str()) {
             require_superadmin(&user)?;
@@ -759,7 +759,7 @@ async fn put_settings(
                 }
                 set_setting(&state.pool, key, value, false, true, Some(&user.user_id)).await.map_err(|e| ApiError::internal(e.to_string()))?;
             }
-            "register_enabled" | "captcha_enabled" | "email_verification_enabled" => {
+            "register_enabled" | "captcha_enabled" => {
                 if !value.is_boolean() {
                     return Err(ApiError::bad_request("INVALID_VALUE", format!("{} 必须为布尔值", key)));
                 }
@@ -822,33 +822,6 @@ async fn put_settings(
                 }
                 set_setting(&state.pool, key, &Value::Object(merged), false, false, Some(&user.user_id)).await.map_err(|e| ApiError::internal(e.to_string()))?;
             }
-            "smtp" => {
-                let existing = get_setting_value(&state.pool, "smtp").await.unwrap_or(json!({}));
-                let mut merged = existing.as_object().cloned().unwrap_or_default();
-                let incoming = value.as_object().ok_or_else(|| ApiError::bad_request("INVALID_VALUE", "SMTP 配置必须为对象"))?;
-                for (k, v) in incoming {
-                    match k.as_str() {
-                        "auth_code" => {
-                            let old = existing.get("auth_code").and_then(|x| x.as_str()).unwrap_or("");
-                            merged.insert("auth_code".into(), json!(merge_secret(old, v.as_str().unwrap_or(""))));
-                        }
-                        "enabled" => { merged.insert("enabled".into(), json!(v.as_bool().unwrap_or(false))); }
-                        "port" => {
-                            let port = v.as_u64().unwrap_or(465).clamp(1, 65535);
-                            merged.insert("port".into(), json!(port));
-                        }
-                        "host" | "username" | "from_name" | "reply_to" => {
-                            merged.insert(k.clone(), json!(sanitize_text(v.as_str().unwrap_or(""), 128)));
-                        }
-                        "encryption" => {
-                            let e = v.as_str().unwrap_or("ssl");
-                            merged.insert("encryption".into(), json!(if e == "starttls" { "starttls" } else { "ssl" }));
-                        }
-                        _ => {}
-                    }
-                }
-                set_setting(&state.pool, "smtp", &Value::Object(merged), false, false, Some(&user.user_id)).await.map_err(|e| ApiError::internal(e.to_string()))?;
-            }
             _ => {
                 let s = value.as_str().map(|s| sanitize_text(s, 300)).unwrap_or_default();
                 set_setting(&state.pool, key, &json!(s), false, true, Some(&user.user_id)).await.map_err(|e| ApiError::internal(e.to_string()))?;
@@ -860,28 +833,246 @@ async fn put_settings(
     Ok(Json(json!({"ok": true, "config_version": now()})))
 }
 
+// ---------------------------------------------------------------------------
+// Registration requests (申请制注册审批)
+// ---------------------------------------------------------------------------
+
 #[derive(Deserialize)]
-pub struct SmtpTestBody {
-    pub to: String,
+pub struct RegistrationListQuery {
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub q: String,
+    #[serde(default)]
+    pub page: Option<String>,
+    #[serde(default)]
+    pub per_page: Option<String>,
 }
 
-async fn smtp_test(
+async fn list_registrations(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Query(query): Query<RegistrationListQuery>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&user)?;
+    let (page, per) = parse_page(json!({
+        "page": query.page.clone().unwrap_or_default(),
+        "per_page": query.per_page.clone().unwrap_or_default(),
+    }));
+    let status = query.status.trim().to_ascii_lowercase();
+    let status = if matches!(status.as_str(), "pending" | "approved" | "rejected") {
+        status
+    } else {
+        String::new()
+    };
+    let q = query.q.trim().to_string();
+    let like = format!("%{}%", q);
+    let mut where_sql = String::from(" WHERE 1=1");
+    if !status.is_empty() {
+        where_sql.push_str(" AND r.status = ?");
+    }
+    if !q.is_empty() {
+        where_sql.push_str(" AND (r.email LIKE ? OR r.nickname LIKE ?)");
+    }
+    let total: i64 = {
+        let count_sql = format!("SELECT COUNT(*) FROM registration_requests r{}", where_sql);
+        let mut stmt = sqlx::query_scalar::<_, i64>(&count_sql);
+        if !status.is_empty() {
+            stmt = stmt.bind(&status);
+        }
+        if !q.is_empty() {
+            stmt = stmt.bind(&like).bind(&like);
+        }
+        stmt.fetch_one(&state.pool)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?
+    };
+    let list_sql = format!(
+        "SELECT r.id, r.email, r.nickname, r.reason, r.status, r.review_note, r.created_at, r.reviewed_at,
+                u.nickname AS reviewer
+         FROM registration_requests r LEFT JOIN users u ON u.id = r.reviewed_by
+         {where_sql} ORDER BY r.created_at DESC LIMIT ? OFFSET ?",
+        where_sql = where_sql
+    );
+    let mut stmt = sqlx::query(&list_sql);
+    if !status.is_empty() {
+        stmt = stmt.bind(&status);
+    }
+    if !q.is_empty() {
+        stmt = stmt.bind(&like).bind(&like);
+    }
+    let rows = stmt
+        .bind(per)
+        .bind((page - 1) * per)
+        .fetch_all(&state.pool)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!({
+                "id": r.get::<String, _>("id"),
+                "email": r.get::<String, _>("email"),
+                "nickname": r.get::<String, _>("nickname"),
+                "reason": r.get::<Option<String>, _>("reason"),
+                "status": r.get::<String, _>("status"),
+                "review_note": r.get::<Option<String>, _>("review_note"),
+                "reviewer": r.get::<Option<String>, _>("reviewer"),
+                "reviewed_at": r.get::<Option<String>, _>("reviewed_at"),
+                "created_at": r.get::<String, _>("created_at"),
+            })
+        })
+        .collect();
+    Ok(Json(json!({"requests": items, "total": total, "page": page, "per_page": per})))
+}
+
+#[derive(Deserialize, Default)]
+pub struct ApproveRegistrationBody {
+    #[serde(default)]
+    pub user_type_id: Option<i64>,
+}
+
+async fn approve_registration(
     State(state): State<AppState>,
     user: AuthUser,
     headers: axum::http::HeaderMap,
-    Json(body): Json<SmtpTestBody>,
+    Path(id): Path<String>,
+    body: Option<Json<ApproveRegistrationBody>>,
 ) -> ApiResult<Json<Value>> {
-    require_superadmin(&user)?;
+    require_admin(&user)?;
     let ip = client_ip(&headers);
-    if !is_valid_email(&body.to) {
-        return Err(ApiError::bad_request("INVALID_EMAIL", "测试收件邮箱格式无效"));
+    let row = sqlx::query(
+        "SELECT id, email, nickname, password_hash, status FROM registration_requests WHERE id = ?",
+    )
+    .bind(&id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .ok_or_else(|| ApiError::not_found("注册申请不存在"))?;
+    let status: String = row.get("status");
+    if status != "pending" {
+        return Err(ApiError::conflict("REQUEST_REVIEWED", "该注册申请已处理"));
     }
-    let result = crate::mailer::send_test(&state, body.to.trim()).await;
-    audit(&state.pool, Some(&user.user_id), "admin.smtp_test", Some("settings"), Some("smtp"), &ip, json!({"to": body.to, "ok": result.is_ok()})).await;
-    match result {
-        Ok(_) => Ok(Json(json!({"ok": true, "message": "测试邮件已发送，请查收"}))),
-        Err(e) => Ok(Json(json!({"ok": false, "message": format!("发送失败: {}", e)}))),
+    let email: String = row.get("email");
+    let nickname: String = row.get("nickname");
+    let password_hash: String = row.get("password_hash");
+    let taken: Option<(String,)> = sqlx::query_as("SELECT id FROM user_emails WHERE email = ?")
+        .bind(&email)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    if taken.is_some() {
+        return Err(ApiError::conflict("EMAIL_TAKEN", "该邮箱已被其他账号占用，请驳回该申请"));
     }
+    let type_id = match body.and_then(|b| b.0.user_type_id) {
+        Some(v) => v,
+        None => sqlx::query_scalar("SELECT id FROM user_types WHERE code = 'free'")
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .unwrap_or(1),
+    };
+    // 每日注册配额在审批环节生效：批准即等于当天新增一个账号。
+    crate::auth::check_daily_registration_limit(&state.pool).await?;
+    let user_id = new_id("usr");
+    let ts = now();
+    let mut tx = state.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
+    sqlx::query(
+        "INSERT INTO users (id, primary_email, password_hash, nickname, bio, role, user_type_id, status, created_at)
+         VALUES (?, ?, ?, ?, '', 'user', ?, 'active', ?)",
+    )
+    .bind(&user_id)
+    .bind(&email)
+    .bind(&password_hash)
+    .bind(&nickname)
+    .bind(type_id)
+    .bind(&ts)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?;
+    sqlx::query(
+        "INSERT INTO user_emails (id, user_id, email, is_primary, verified_at, created_at) VALUES (?, ?, ?, 1, ?, ?)",
+    )
+    .bind(new_id("em"))
+    .bind(&user_id)
+    .bind(&email)
+    .bind(&ts)
+    .bind(&ts)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?;
+    sqlx::query(
+        "UPDATE registration_requests SET status = 'approved', reviewed_by = ?, reviewed_at = ? WHERE id = ?",
+    )
+    .bind(&user.user_id)
+    .bind(&ts)
+    .bind(&id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?;
+    tx.commit().await.map_err(|e| ApiError::internal(e.to_string()))?;
+    audit(
+        &state.pool,
+        Some(&user.user_id),
+        "admin.registration_approved",
+        Some("user"),
+        Some(&user_id),
+        &ip,
+        json!({"request_id": id, "email": email}),
+    )
+    .await;
+    Ok(Json(json!({"ok": true, "user_id": user_id, "message": "已通过该注册申请"})))
+}
+
+#[derive(Deserialize)]
+pub struct RejectRegistrationBody {
+    #[serde(default)]
+    pub note: String,
+}
+
+async fn reject_registration(
+    State(state): State<AppState>,
+    user: AuthUser,
+    headers: axum::http::HeaderMap,
+    Path(id): Path<String>,
+    body: Option<Json<RejectRegistrationBody>>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&user)?;
+    let ip = client_ip(&headers);
+    let note = body
+        .map(|b| sanitize_text(&b.0.note, 200))
+        .unwrap_or_default();
+    let row = sqlx::query("SELECT email, status FROM registration_requests WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?
+        .ok_or_else(|| ApiError::not_found("注册申请不存在"))?;
+    if row.get::<String, _>("status") != "pending" {
+        return Err(ApiError::conflict("REQUEST_REVIEWED", "该注册申请已处理"));
+    }
+    let email: String = row.get("email");
+    sqlx::query(
+        "UPDATE registration_requests SET status = 'rejected', review_note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?",
+    )
+    .bind(&note)
+    .bind(&user.user_id)
+    .bind(now())
+    .bind(&id)
+    .execute(&state.pool)
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?;
+    audit(
+        &state.pool,
+        Some(&user.user_id),
+        "admin.registration_rejected",
+        Some("registration_request"),
+        Some(&id),
+        &ip,
+        json!({"email": email, "note": note}),
+    )
+    .await;
+    Ok(Json(json!({"ok": true, "message": "已驳回该注册申请"})))
 }
 
 // ---------------------------------------------------------------------------

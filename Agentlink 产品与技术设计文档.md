@@ -17,7 +17,7 @@ AgentLink 是一款专为异地部署的 AI Agent 与开发者设计的远程终
 | 模块 | 核心需求摘要 | 关键约束 / 规则 |
 | :--- | :--- | :--- |
 | 官网与定价 | 官网美学设计、控制台美学设计、显示全站用户数量 | 首页设立定价区块，全部功能免费；全站页面信息支持后台配置 |
-| 账号与第三方登录 | 知名邮箱注册、多邮箱绑定、GitHub / LinuxDo 绑定与快捷登录、严格密码策略、滑块人机验证、验证码重置密码、个人信息修改 | 禁止弱密码、禁止与邮箱重复、防注入与全站安全加固；支持修改个人头像/昵称/简介 |
+| 账号与第三方登录 | 注册申请 + 管理员审批、GitHub / LinuxDo 绑定与快捷登录、严格密码策略、滑块人机验证、个人信息修改 | 无邮箱验证码与 SMTP 发件；禁止弱密码、禁止与邮箱重复、防注入与全站安全加固；支持修改个人头像/昵称/简介 |
 | 封禁与解封引导 | 管理员可封禁用户，封禁后登录官网与 CLI 调用均拦截并提示 | 返回被封禁提示及后台可配置的管理员联系邮箱，引导申请解封 |
 | 公告与内容管理 | 管理员可发布/管理全站公告，官网及网页所有展示信息支持后台动态配置 | 富文本/Markdown 安全清洗防 XSS，支持多端展示与版本缓存 |
 | Key 管理 | 控制台生成 Key、用途备注、在线/接入状态、查看使用日志 | 严格 1 个 Key 绑定 1 台电脑 |
@@ -42,8 +42,8 @@ AgentLink 是一款专为异地部署的 AI Agent 与开发者设计的远程终
    - **用户控制台**：Key 生命周期管理、设备监控大盘、Web Terminal、ACL 白名单配置、中继贡献与流量面板、Agent Skill 复制中心、日志在线拉取查看、公告通知中心、个人资料与安全设置。
    - **管理员后台**：用户管理与封禁控制、全站页面信息配置（CMS）、公告发布管理、动态用户类型与配额配置、管理员角色指派、中继节点审核与监控、安全审计日志。
 2. **控制平面 API 服务（Backend API）**
-   - 负责账号认证、封禁状态全局拦截、滑块人机验证、邮箱白名单与验证码、Key 签发与绑定校验、ACL 策略分发、动态配额计算、设备元数据存储、贡献值结算与排名聚合、页面配置与公告管理。
-   - 推荐技术栈：Rust（Axum + Tokio + SQLx）或 Go（Gin），配合 PostgreSQL 存储业务数据，Redis 缓存高频状态、验证码、限流计数、在线态与页面配置/公告内容。
+   - 负责账号认证、封禁状态全局拦截、滑块人机验证、注册申请与审批、邮箱白名单、Key 签发与绑定校验、ACL 策略分发、动态配额计算、设备元数据存储、贡献值结算与排名聚合、页面配置与公告管理。
+   - 推荐技术栈：Rust（Axum + Tokio + SQLx）或 Go（Gin），配合 PostgreSQL 存储业务数据，Redis 缓存高频状态、限流计数、在线态与页面配置/公告内容。
 3. **信令与路由调度服务（Signaling Server）**
    - 基于 WebSocket / QUIC 维护在线节点长连接，负责 NAT 类型探测、局域网/公网候选地址交换、P2P ICE 打洞协调、中继节点拥挤度评估与就近推荐；同步接收用户封禁事件并主动断开被封禁用户下所有设备的连接。
 4. **官方中继与社区中继节点（Relay Network）**
@@ -64,19 +64,19 @@ AgentLink 是一款专为异地部署的 AI Agent 与开发者设计的远程终
   - 禁止简易/弱密码：内置常见弱密码 Top 10,000 字典及连续字符（如 `123456`、`abcdef`）、键盘序列（如 `qwerty`、`asdfgh`）、重复字符（如 `aaaaaa`）检测。
   - 禁止与邮箱相同，禁止包含邮箱前缀（当长度 ≥ 4 时），禁止直接将邮箱地址作为密码。
   - 存储方式：使用 **Argon2id** 加随机盐哈希存储，绝不明文落库。
-- **重置密码**：必须输入注册邮箱并先通过滑块人机验证，服务端发送 6 位数字一次性邮箱验证码（TTL 10 分钟，单 IP / 单邮箱频控冷却 60 秒，最多尝试 5 次后作废），验证通过后方可设置符合严格策略的新密码，同时强制吊销该账号下所有旧的 Web Session Token。
-- **多邮箱绑定**：
-  - 支持在账号设置中**绑定多个邮箱**（1 个主邮箱 + 多个备用邮箱），所有绑定邮箱均须通过知名邮箱白名单校验与 6 位一次性邮箱验证码验证。
-  - 支持切换主邮箱、使用任意已验证邮箱登录或接收重置密码验证码；解绑备用邮箱需验证身份，禁止解绑账号下唯一剩余的登录凭证。
+- **重置密码**：不提供邮箱验证码自助重置。已登录用户可在「账号与安全」修改密码（验证原密码，修改后吊销其他会话）；忘记密码需联系管理员人工处理。
+- **账号邮箱**：
+  - 注册申请时使用知名邮箱白名单校验邮箱，经管理员审批后写入账号；不提供自助绑定新邮箱（无邮箱验证码验证）。
+  - 使用主邮箱或用户名登录；解绑备用邮箱需验证身份，禁止解绑账号下唯一剩余的登录凭证。
 - **第三方账号绑定与快捷登录（GitHub / LinuxDo）**：
   - 支持标准 OAuth 2.0 授权接入 **GitHub** 与 **LinuxDo（linux.do Connect）**。
-  - **快捷登录**：登录页提供「使用 GitHub 登录」「使用 LinuxDo 登录」按钮；首次授权若未关联现有账号，可引导一键创建新账号（或绑定至已有邮箱账号），同样受平台**封禁状态拦截**校验（被封禁返回 `ACCOUNT_BANNED` 并展示管理员邮箱）。
+  - **快捷登录**：登录页提供「使用 GitHub 登录」「使用 LinuxDo 登录」按钮；首次授权不会自动创建账号，需先提交注册申请并由管理员审批通过后登录，再在账号安全中绑定第三方账号；同样受平台**封禁状态拦截**校验（被封禁返回 `ACCOUNT_BANNED` 并展示管理员邮箱）。
   - **绑定与解绑**：已登录用户可在「账号与安全」面板随时绑定或解绑 GitHub / LinuxDo；一个第三方账号仅允许绑定一个平台用户（防冲突抢绑）；解绑时校验账号至少保留一种可用登录方式（已验证邮箱密码或其他已绑定第三方账号）。
 - **个人信息修改**：支持修改昵称（严格过滤 XSS 与违禁词，长度限制 2–24 字符）、个人简介、排行榜匿名展示开关，以及上传/更换头像（限制格式 PNG/JPEG/WebP、单文件 ≤ 2MB、服务端魔数校验并重新编码压缩为 WebP，剥离 EXIF 元数据后存入对象存储并经独立域名/CDN 分发）。
 
 ### 3.2 滑块人机验证（滑动到最右侧）
 
-- 注册、登录（默认或连续失败触发）、发送重置密码验证码等关键入口强制触发。
+- 注册申请、登录（连续失败触发）等关键入口强制触发。
 - **交互**：用户将滑块顺滑拖动至轨道最右侧解锁。
 - **服务端防伪校验**：
   - 前端提交滑动轨迹采样点（时间戳、x/y 坐标、拖动速度曲线、总耗时）及会话 `nonce`。
@@ -389,15 +389,7 @@ Rust CLI 单二进制内嵌一个轻量化、现代暗黑美学的本地管理�
       - `redirect_uri`（回调地址）、`scope` 权限范围
       - 可选自定义 `authorize_url`、`token_url`、`userinfo_url`（默认预置官方端点，便于兼容调整）
     - 保存后通过 Redis 缓存热加载即时生效，无需重启服务；提供参数校验与回调地址一键复制。
-  - **发件服务（SMTP / QQ 邮箱授权码）参数配置**：
-    - 后台预置 **QQ 邮箱快捷模板**（也兼容其他标准 SMTP 服务商）：
-      - SMTP 服务器地址：默认 `smtp.qq.com`
-      - 端口与加密方式：`465`（SSL/TLS，推荐）或 `587`（STARTTLS）
-      - 发件人账号（QQ 邮箱地址）、**QQ 邮箱授权码**（加密落库、前端脱敏展示）
-      - 发件人显示名称（如 `AgentLink 系统通知`）、Reply-To 回复地址
-    - 用于发送注册/多邮箱绑定验证码、重置密码验证码与重要平台通知。
-    - 提供「**发送测试邮件**」按钮，管理员输入测试收件邮箱即可实时验证授权码与 SMTP 连通性，保存后即时热生效。
-  - **敏感配置加密安全要求**：`client_secret` 与 QQ 邮箱授权码等凭证禁止明文入库与写入审计日志，统一由服务端主密钥（环境变量注入）经 **AES-256-GCM** 加密存入 `site_settings`（标记 `is_public = false`），绝不通过公开配置接口下发给前端。
+  - **敏感配置加密安全要求**：`client_secret` 等凭证禁止明文入库与写入审计日志，统一由服务端主密钥（环境变量注入）经 **AES-256-GCM** 加密存入 `site_settings`（标记 `is_public = false`），绝不通过公开配置接口下发给前端。
 - **页面级可视化/JSON 块配置（覆盖所有页面）**：
   - **官网首页**：Hero 主标题/副标题/CTA 按钮文案、核心能力 Bento 卡片列表、路由演示说明、定价区块（全部免费文案、权益条目、FAQ）、页脚版权与外链
   - **下载页**：各系统安装说明、SHA256 校验提示、CLI 常用命令示例
@@ -423,7 +415,7 @@ Rust CLI 单二进制内嵌一个轻量化、现代暗黑美学的本地管理�
   - 可新增、编辑、停用任意用户类型（如：普通用户、核心贡献者、团队内测、受限观察用户等）。
   - 可视化配置每种用户类型的运营策略参数：API 每分钟请求上限、单次 Shell 最长超时时间、是否允许创建中继节点、日志拉取频控等（默认不限制机器添加数量）。
 - **管理员账号管理（仅超级管理员）**：
-  - 支持将已有用户提权为普通管理员，或直接创建管理员账号；支持配置普通管理员的操作权限范围（用户管理与封禁、公告发布、页面信息配置、中继巡检、审计查看）与一键撤销权限；**OAuth 密钥与 SMTP/QQ 邮箱授权码发件参数默认仅限超级管理员修改**。
+  - 支持将已有用户提权为普通管理员，或直接创建管理员账号；支持配置普通管理员的操作权限范围（用户管理与封禁、公告发布、页面信息配置、中继巡检、审计查看）与一键撤销权限；**OAuth 密钥等敏感参数默认仅限超级管理员修改**。
 - **用户运维与封禁操作（管理员后台）**：
   - 条件检索（按昵称、邮箱、用户类型、状态、注册时间）。
   - 查看用户详情：已绑定多邮箱与第三方账号（GitHub / LinuxDo）、Key 与设备列表、中继贡献与防自刷风控记录、近期安全事件。
@@ -466,7 +458,7 @@ Rust CLI 单二进制内嵌一个轻量化、现代暗黑美学的本地管理�
 | `users` | `id`, `primary_email`, `password_hash`, `nickname`, `bio`, `avatar_url`, `hide_on_leaderboard`, `role`, `user_type_id`, `status(active/banned)`, `ban_reason`, `banned_until`, `banned_by`, `banned_at`, `created_at` | 账号核心表，记录个人资料、匿名偏好与封禁状态 |
 | `user_emails` | `id`, `user_id`, `email(UNIQUE)`, `is_primary`, `verified_at`, `created_at` | 多邮箱绑定表（支持主邮箱与备用邮箱，均需验证码验证） |
 | `user_oauth_accounts` | `id`, `user_id`, `provider(github/linuxdo)`, `provider_user_id`, `provider_username`, `provider_avatar`, `bound_at` | 联合唯一 `(provider, provider_user_id)`，支持 GitHub / LinuxDo 绑定与快捷登录 |
-| `site_settings` | `key(UNIQUE)`, `value_json`, `is_encrypted`, `is_public`, `updated_by`, `updated_at` | 全局配置（含 `admin_contact_email`、邮箱白名单、OAuth 参数与 SMTP/QQ 邮箱授权码，敏感项 AES-256-GCM 加密且 `is_public=false`） |
+| `site_settings` | `key(UNIQUE)`, `value_json`, `is_encrypted`, `is_public`, `updated_by`, `updated_at` | 全局配置（含 `admin_contact_email`、邮箱白名单、OAuth 参数，敏感项 AES-256-GCM 加密且 `is_public=false`） |
 | `page_configs` | `id`, `page_slug`, `section_key`, `content_json`, `updated_by`, `updated_at` | 官网及各网页全部页面信息的后台 CMS 动态配置表，保存即生效，无版本/草稿/回滚 |
 | `announcements` | `id`, `title`, `content_md`, `category`, `level(info/important/urgent)`, `placements_json`, `target_scope`, `is_pinned`, `publish_at`, `expire_at`, `status`, `created_by`, `created_at` | 平台公告表（支持多端展示、置顶与定时上下线） |
 | `announcement_reads` | `announcement_id`, `user_id`, `read_at` | 联合唯一，记录用户公告已读状态 |
@@ -476,4 +468,4 @@ Rust CLI 单二进制内嵌一个轻量化、现代暗黑美学的本地管理�
 | `relay_nodes` | `id`, `device_id(UNIQUE)`, `node_name`, `is_official`, `region_country`, `region_city`, `geo_lat`, `geo_lng`, `bandwidth_limit_mbps`, `measured_mbps`, `congestion_level`, `region_scarcity_factor`, `stability_factor`, `stable_online_seconds`, `last_offline_at`, `status` | 中继节点名称、限速、脱敏地图坐标、区域稀缺系数与稳定性评分 |
 | `relay_traffic_daily` | `id`, `relay_node_id`, `stat_date`, `raw_bytes_forwarded`, `valid_bytes_forwarded`, `self_transfer_excluded_bytes`, `region_scarcity_factor`, `stability_factor`, `contribution_score` | 每日转发流量聚合、自刷剔除与贡献值结算表 |
 | `audit_logs` | `id`, `actor_user_id`, `action`, `target_type`, `target_id`, `ip`, `detail_json`, `created_at` | 平台安全与管理员操作审计日志（含封禁/配置/公告变更） |
-| `verification_codes` | `id`, `email`, `purpose(reset_pwd)`, `code_hash`, `expires_at`, `attempts`, `used_at` | 重置密码验证码记录 |
+| `registration_requests` | `id`, `email`, `nickname`, `password_hash`, `reason`, `status`, `review_note`, `reviewed_by`, `reviewed_at`, `ip`, `created_at` | 注册申请（`pending/approved/rejected`），审批通过后创建账号 |

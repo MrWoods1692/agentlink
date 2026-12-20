@@ -6,18 +6,15 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
 use chrono::{Duration, Utc};
-use rand::Rng;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use sqlx::{Row, SqlitePool};
 
 use crate::state::AppState;
 use crate::util::{
     admin_contact_email, audit, banned_body, check_email_whitelist, client_ip, consume_captcha_token,
-    email_verification_enabled, email_whitelist, get_setting_value, issue_captcha_token, new_id, now,
-    now_plus_secs, random_token, sanitize_text, sha256_hex, validate_password, ApiError, ApiResult,
-    SESSION_COOKIE,
+    email_whitelist, get_setting_value, issue_captcha_token, new_id, now, now_plus_secs, random_token,
+    sanitize_text, sha256_hex, validate_password, ApiError, ApiResult, SESSION_COOKIE,
 };
 
 pub struct AuthUser {
@@ -443,13 +440,15 @@ pub struct RegisterBody {
     pub nickname: String,
     #[serde(default)]
     pub captcha_token: String,
+    #[serde(default)]
+    pub reason: String,
 }
 
 async fn captcha_enabled(pool: &SqlitePool) -> bool {
     matches!(get_setting_value(pool, "captcha_enabled").await, Some(Value::Bool(true)))
 }
 
-async fn check_daily_registration_limit(pool: &SqlitePool) -> ApiResult<()> {
+pub(crate) async fn check_daily_registration_limit(pool: &SqlitePool) -> ApiResult<()> {
     let limit = get_setting_value(pool, "register_daily_limit")
         .await
         .and_then(|value| value.as_u64())
@@ -476,9 +475,8 @@ pub async fn register(
 ) -> ApiResult<Response> {
     let ip = client_ip(&headers);
     if !matches!(get_setting_value(&state.pool, "register_enabled").await, Some(Value::Bool(true))) {
-        return Err(ApiError::forbidden("REGISTER_DISABLED", "当前站点已关闭注册"));
+        return Err(ApiError::forbidden("REGISTER_DISABLED", "当前站点已关闭注册申请"));
     }
-    check_daily_registration_limit(&state.pool).await?;
     if captcha_enabled(&state.pool).await {
         consume_captcha_token(&state.pool, &body.captcha_token, "register", &ip).await?;
     }
@@ -492,7 +490,19 @@ pub async fn register(
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?;
     if exists.is_some() {
-        return Err(ApiError::conflict("EMAIL_TAKEN", "该邮箱已注册，请直接登录或重置密码"));
+        return Err(ApiError::conflict("EMAIL_TAKEN", "该邮箱已注册，请直接登录"));
+    }
+    let pending: Option<(String,)> =
+        sqlx::query_as("SELECT id FROM registration_requests WHERE email = ? AND status = 'pending'")
+            .bind(&email)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+    if pending.is_some() {
+        return Err(ApiError::conflict(
+            "REGISTER_PENDING",
+            "该邮箱已有待审核的注册申请，请耐心等待管理员审核",
+        ));
     }
     let nickname_raw = if body.nickname.trim().is_empty() {
         email.split('@').next().unwrap_or("user").to_string()
@@ -503,55 +513,41 @@ pub async fn register(
     if nickname.chars().count() < 2 {
         return Err(ApiError::bad_request("INVALID_NICKNAME", "昵称长度需为 2–24 个字符"));
     }
-    let default_type: i64 = sqlx::query_scalar("SELECT id FROM user_types WHERE code = 'free'")
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .unwrap_or(1);
-    let user_id = new_id("usr");
-    let ts = now();
     let password_hash = crate::db::hash_password(&body.password);
-    let mut tx = state.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
-    // Serialise new-account transactions so concurrent registrations cannot exceed the quota.
-    // A write acquires SQLite's reserved lock before the quota is re-checked.
-    sqlx::query("UPDATE site_settings SET updated_at = updated_at WHERE key = 'register_daily_limit'")
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    check_daily_registration_limit(&state.pool).await?;
+    let request_id = new_id("reg");
     sqlx::query(
-        "INSERT INTO users (id, primary_email, password_hash, nickname, bio, role, user_type_id, status, created_at)
-         VALUES (?, ?, ?, ?, '', 'user', ?, 'active', ?)",
+        "INSERT INTO registration_requests (id, email, nickname, password_hash, reason, status, ip, created_at)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
     )
-    .bind(&user_id)
+    .bind(&request_id)
     .bind(&email)
-    .bind(&password_hash)
     .bind(&nickname)
-    .bind(default_type)
-    .bind(&ts)
-    .execute(&mut *tx)
+    .bind(&password_hash)
+    .bind(sanitize_text(&body.reason, 200))
+    .bind(&ip)
+    .bind(now())
+    .execute(&state.pool)
     .await
     .map_err(|e| ApiError::internal(e.to_string()))?;
-    sqlx::query(
-        "INSERT INTO user_emails (id, user_id, email, is_primary, verified_at, created_at) VALUES (?, ?, ?, 1, ?, ?)",
+    audit(
+        &state.pool,
+        None,
+        "user.register_requested",
+        Some("registration_request"),
+        Some(&request_id),
+        &ip,
+        json!({"email": email, "nickname": nickname}),
     )
-    .bind(new_id("em"))
-    .bind(&user_id)
-    .bind(&email)
-    .bind(&ts)
-    .bind(&ts)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| ApiError::internal(e.to_string()))?;
-    tx.commit().await.map_err(|e| ApiError::internal(e.to_string()))?;
-
-    let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let (token, csrf) = create_session(&state.pool, &user_id, &ip, ua)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    audit(&state.pool, Some(&user_id), "user.register", Some("user"), Some(&user_id), &ip, json!({"email": email})).await;
-    let user = user_public_json(&state.pool, &user_id).await?;
-    Ok(session_cookie_response(&state, &token, StatusCode::CREATED, json!({"user": user, "csrf_token": csrf})).await)
+    .await;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "ok": true,
+            "status": "pending",
+            "message": "注册申请已提交，管理员审核通过后即可登录",
+        })),
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]
@@ -675,156 +671,6 @@ pub async fn me(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json
         "unread_important_announcements": unread,
         "admin_contact_email": admin_contact_email(&state.pool).await,
     })))
-}
-
-// ---------------------------------------------------------------------------
-// Password reset
-// ---------------------------------------------------------------------------
-
-#[derive(Deserialize)]
-pub struct ResetSendBody {
-    pub email: String,
-    #[serde(default)]
-    pub captcha_token: String,
-}
-
-pub async fn reset_send(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<ResetSendBody>,
-) -> ApiResult<Json<Value>> {
-    let ip = client_ip(&headers);
-    if captcha_enabled(&state.pool).await {
-        consume_captcha_token(&state.pool, &body.captcha_token, "reset_pwd", &ip).await?;
-    }
-    let email = body.email.trim().to_ascii_lowercase();
-    let exists = user_by_email(&state.pool, &email).await?;
-    if exists.is_none() {
-        return Err(ApiError::not_found("该邮箱未注册"));
-    }
-    // cooldown 60s per email or IP
-    let recent: Option<(String,)> = sqlx::query_as(
-        "SELECT created_at FROM verification_codes WHERE purpose = 'reset_pwd' AND (email = ? OR ip = ?) ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(&email)
-    .bind(&ip)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(|e| ApiError::internal(e.to_string()))?;
-    if let Some((created,)) = recent {
-        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&created) {
-            if (Utc::now() - dt.with_timezone(&Utc)).num_seconds() < 60 {
-                return Err(ApiError::too_many("CODE_COOLDOWN", "发送过于频繁，请 60 秒后再试"));
-            }
-        }
-    }
-    let code: String = format!("{:06}", rand::thread_rng().gen_range(0..1_000_000u32));
-    let code_hash = sha256_hex(&format!("reset_pwd:{}:{}", email, code));
-    sqlx::query(
-        "INSERT INTO verification_codes (id, email, purpose, code_hash, expires_at, attempts, used_at, ip, created_at)
-         VALUES (?, ?, 'reset_pwd', ?, ?, 0, NULL, ?, ?)",
-    )
-    .bind(new_id("vc"))
-    .bind(&email)
-    .bind(&code_hash)
-    .bind(now_plus_secs(600))
-    .bind(&ip)
-    .bind(now())
-    .execute(&state.pool)
-    .await
-    .map_err(|e| ApiError::internal(e.to_string()))?;
-    let sent = crate::mailer::send_code(&state, &email, &code, "重置密码").await;
-    audit(&state.pool, None, "auth.reset_code_requested", Some("email"), Some(&email), &ip, json!({"sent": sent})).await;
-    let mut resp = json!({
-        "ok": true,
-        "message": if sent { "验证码已发送至邮箱，10 分钟内有效" } else { "验证码已生成（当前未配置 SMTP，开发模式直接返回）" },
-        "expires_in": 600,
-        "smtp_sent": sent
-    });
-    if !sent {
-        resp["dev_code"] = json!(code);
-    }
-    Ok(Json(resp))
-}
-
-#[derive(Deserialize)]
-pub struct ResetConfirmBody {
-    pub email: String,
-    pub code: String,
-    pub new_password: String,
-}
-
-pub async fn reset_confirm(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<ResetConfirmBody>,
-) -> ApiResult<Json<Value>> {
-    let ip = client_ip(&headers);
-    let email = body.email.trim().to_ascii_lowercase();
-
-    // 邮箱验证码校验：仅当全局开关开启时要求。关闭则跳过，直接校验账号与密码强度。
-    let mut used_code_id: Option<String> = None;
-    if email_verification_enabled(&state.pool).await {
-        let row = sqlx::query(
-            "SELECT id, code_hash, expires_at, attempts, used_at FROM verification_codes
-             WHERE email = ? AND purpose = 'reset_pwd' ORDER BY created_at DESC LIMIT 1",
-        )
-        .bind(&email)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| ApiError::bad_request("CODE_INVALID", "验证码不存在或已过期"))?;
-        let id: String = row.get("id");
-        let stored_hash: String = row.get("code_hash");
-        let expires_at: String = row.get("expires_at");
-        let attempts: i64 = row.get("attempts");
-        let used_at: Option<String> = row.get("used_at");
-        if used_at.is_some() || expires_at < now() || attempts >= 5 {
-            return Err(ApiError::bad_request("CODE_EXPIRED", "验证码已失效，请重新获取"));
-        }
-        let candidate = sha256_hex(&format!("reset_pwd:{}:{}", email, body.code.trim()));
-        if candidate != stored_hash {
-            sqlx::query("UPDATE verification_codes SET attempts = attempts + 1 WHERE id = ?")
-                .bind(&id)
-                .execute(&state.pool)
-                .await
-                .ok();
-            return Err(ApiError::bad_request("CODE_INVALID", "验证码错误"));
-        }
-        used_code_id = Some(id);
-    }
-
-    validate_password(&body.new_password, &email).map_err(|m| ApiError::bad_request("WEAK_PASSWORD", m))?;
-    let user_row = user_by_email(&state.pool, &email).await?;
-    let Some(u) = user_row else {
-        return Err(ApiError::not_found("账号不存在"));
-    };
-    let user_id: String = u.get("id");
-    let new_hash = crate::db::hash_password(&body.new_password);
-    let mut tx = state.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
-    sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
-        .bind(&new_hash)
-        .bind(&user_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    let code_verified = used_code_id.is_some();
-    if let Some(id) = used_code_id {
-        sqlx::query("UPDATE verification_codes SET used_at = ? WHERE id = ?")
-            .bind(now())
-            .bind(&id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| ApiError::internal(e.to_string()))?;
-    }
-    sqlx::query("DELETE FROM sessions WHERE user_id = ?")
-        .bind(&user_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?;
-    tx.commit().await.map_err(|e| ApiError::internal(e.to_string()))?;
-    audit(&state.pool, Some(&user_id), "auth.password_reset", Some("user"), Some(&user_id), &ip, json!({"code_verified": code_verified})).await;
-    Ok(Json(json!({"ok": true, "message": "密码已重置，所有旧的登录会话已失效，请重新登录"})))
 }
 
 // ---------------------------------------------------------------------------
@@ -1093,77 +939,15 @@ async fn oauth_callback_inner(
         } else {
             None
         };
-        let uid = if let Some(u) = existing_user {
-            let id: String = u.get("id");
-            id
-        } else {
-            if !matches!(get_setting_value(&state.pool, "register_enabled").await, Some(Value::Bool(true))) {
-                return Err(ApiError::forbidden("REGISTER_DISABLED", "当前站点已关闭注册"));
-            }
-            check_daily_registration_limit(&state.pool).await?;
-            let email = provider_email.clone().unwrap_or_else(|| {
-                format!("{}_{}@oauth.agentlink.local", provider, provider_user_id)
-            });
-            // generate unique local email if collisions
-            let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM user_emails WHERE email = ?")
-                .bind(&email)
-                .fetch_optional(&state.pool)
-                .await
-                .map_err(|e| ApiError::internal(e.to_string()))?;
-            let email = if exists.is_some() {
-                format!("{}_{}@oauth.agentlink.local", provider, provider_user_id)
-            } else {
-                email
-            };
-            let default_type: i64 = sqlx::query_scalar("SELECT id FROM user_types WHERE code = 'free'")
-                .fetch_optional(&state.pool)
-                .await
-                .ok()
-                .flatten()
-                .unwrap_or(1);
-            let id = new_id("usr");
-            let nick_base = sanitize_text(&username, 24);
-            let nickname = if nick_base.chars().count() >= 2 {
-                nick_base
-            } else {
-                format!("{}用户", provider)
-            };
-            let ts = now();
-            let mut tx = state.pool.begin().await.map_err(|e| ApiError::internal(e.to_string()))?;
-            sqlx::query("UPDATE site_settings SET updated_at = updated_at WHERE key = 'register_daily_limit'")
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| ApiError::internal(e.to_string()))?;
-            check_daily_registration_limit(&state.pool).await?;
-            sqlx::query(
-                "INSERT INTO users (id, primary_email, password_hash, nickname, bio, avatar_url, role, user_type_id, status, created_at)
-                 VALUES (?, ?, ?, ?, '', ?, 'user', ?, 'active', ?)",
-            )
-            .bind(&id)
-            .bind(&email)
-            .bind(crate::db::hash_password(&crate::util::random_token(24)))
-            .bind(&nickname)
-            .bind(&avatar)
-            .bind(default_type)
-            .bind(&ts)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| ApiError::internal(e.to_string()))?;
-            sqlx::query(
-                "INSERT INTO user_emails (id, user_id, email, is_primary, verified_at, created_at) VALUES (?, ?, ?, 1, ?, ?)",
-            )
-            .bind(new_id("em"))
-            .bind(&id)
-            .bind(&email)
-            .bind(&ts)
-            .bind(&ts)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| ApiError::internal(e.to_string()))?;
-            tx.commit().await.map_err(|e| ApiError::internal(e.to_string()))?;
-            audit(&state.pool, Some(&id), "user.register_oauth", Some("user"), Some(&id), &ip, json!({"provider": provider})).await;
-            id
+        // 注册改为申请制后，第三方登录不再自动开通账号：必须先提交注册申请并通过审核，
+        // 之后才能在控制台绑定第三方账号，或使用与账号主邮箱一致的第三方邮箱登录。
+        let Some(u) = existing_user else {
+            return Err(ApiError::forbidden(
+                "REGISTRATION_REQUIRED",
+                "首次使用第三方登录前，请先提交注册申请并等待管理员审核",
+            ));
         };
+        let uid: String = u.get("id");
         sqlx::query(
             "INSERT INTO user_oauth_accounts (id, user_id, provider, provider_user_id, provider_username, provider_avatar, bound_at)
              VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1200,8 +984,6 @@ pub fn auth_routes() -> Router<AppState> {
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/logout", post(logout))
         .route("/api/v1/auth/me", get(me))
-        .route("/api/v1/auth/reset/send", post(reset_send))
-        .route("/api/v1/auth/reset/confirm", post(reset_confirm))
         .route("/api/v1/auth/oauth/{provider}/start", get(oauth_start))
         .route("/api/v1/auth/oauth/{provider}/callback", get(oauth_callback))
 }

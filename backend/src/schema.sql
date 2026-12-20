@@ -186,14 +186,17 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS verification_codes (
+-- 注册审批：访客提交注册申请，管理员审核通过后才创建正式账号。
+CREATE TABLE IF NOT EXISTS registration_requests (
     id TEXT PRIMARY KEY,
     email TEXT NOT NULL,
-    purpose TEXT NOT NULL,
-    code_hash TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 0,
-    used_at TEXT,
+    nickname TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    review_note TEXT,
+    reviewed_by TEXT,
+    reviewed_at TEXT,
     ip TEXT,
     created_at TEXT NOT NULL
 );
@@ -253,3 +256,6 @@ CREATE INDEX IF NOT EXISTS idx_traffic_node_date ON relay_traffic_daily(relay_no
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_announcements_status ON announcements(status, publish_at, expire_at);
+CREATE INDEX IF NOT EXISTS idx_registration_requests_status ON registration_requests(status, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_registration_requests_pending_email
+    ON registration_requests(email) WHERE status = 'pending';

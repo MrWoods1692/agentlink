@@ -129,20 +129,21 @@
     authShell(
       root,
       `<div class="auth-card wide">
-        <h1>${AL.esc(page.title || '创建 AgentLink 账号')}</h1>
-        <p class="sub">${AL.esc(page.subtitle || '')}</p>
-        ${site.register_enabled === false ? '<div class="alert alert-warn">当前站点已关闭注册，请联系管理员。</div>' : ''}
+        <h1>${AL.esc(page.title || '申请 AgentLink 账号')}</h1>
+        <p class="sub">${AL.esc(page.subtitle || 'AgentLink 采用申请审批制：提交申请后由管理员审核，通过后即可登录使用。')}</p>
+        ${site.register_enabled === false ? '<div class="alert alert-warn">当前站点暂未开放注册申请，请联系管理员。</div>' : ''}
         <div id="reg-alert"></div>
         <form id="reg-form">
           <div class="field"><label>昵称</label><input class="input" id="reg-nickname" placeholder="2–24 个字符，支持中文 / 字母 / 数字" maxlength="24" required></div>
-          <div class="field"><label>知名邮箱</label><input class="input" id="reg-email" type="email" placeholder="you@gmail.com" required autocomplete="email"><div class="hint">支持域名：${AL.esc(domains)} 等（管理员后台可维护白名单）</div></div>
+          <div class="field"><label>常用邮箱</label><input class="input" id="reg-email" type="email" placeholder="you@gmail.com" required autocomplete="email"><div class="hint">支持域名：${AL.esc(domains)} 等；该邮箱将作为登录账号。</div></div>
           <div class="field"><label>密码</label><input class="input" id="reg-password" type="password" placeholder="设置高强度密码" required autocomplete="new-password">
             <div class="pw-rules" id="pw-rules"></div>
             <div class="hint">${AL.esc(page.password_hint || '密码需 10–64 位，至少包含大写字母、小写字母、数字、特殊符号中的 3 类。')}</div>
           </div>
           <div class="field"><label>确认密码</label><input class="input" id="reg-password2" type="password" placeholder="再次输入密码" required autocomplete="new-password"></div>
+          <div class="field"><label>申请说明（可选）</label><input class="input" id="reg-reason" placeholder="简单说明用途，便于管理员审核" maxlength="200"></div>
           ${site.captcha_enabled !== false ? '<div id="reg-captcha"></div>' : ''}
-          <button class="btn btn-primary btn-block btn-lg" id="reg-submit" type="submit">创建账号并进入控制台</button>
+          <button class="btn btn-primary btn-block btn-lg" id="reg-submit" type="submit"${site.register_enabled === false ? ' disabled' : ''}>提交注册申请</button>
         </form>
         ${oauthButtons(site)}
         <p class="muted center mt-20" style="font-size:13px">已有账号？<a href="#/login" style="color:var(--cyan)">直接登录</a></p>
@@ -173,6 +174,7 @@
       const password = pwInput.value;
       const password2 = root.querySelector('#reg-password2').value;
       const nickname = root.querySelector('#reg-nickname').value.trim();
+      const reason = root.querySelector('#reg-reason').value.trim();
       alertEl.innerHTML = '';
       if (password !== password2) {
         alertEl.innerHTML = '<div class="alert alert-error">两次输入的密码不一致</div>';
@@ -188,133 +190,50 @@
         return;
       }
       btn.disabled = true;
-      btn.textContent = '创建中…';
+      btn.textContent = '提交中…';
       try {
-        const res = await AL.api('/api/v1/auth/register', { method: 'POST', body: { email, password, nickname, captcha_token: captchaToken } });
-        AL.state.me = res.user;
-        AL.state.csrf = res.csrf_token;
-        AL.toast('注册成功，已自动登录');
-        location.hash = '#/console';
+        const res = await AL.api('/api/v1/auth/register', { method: 'POST', body: { email, password, nickname, reason, captcha_token: captchaToken } });
+        const card = root.querySelector('.auth-card');
+        card.innerHTML = `<div class="empty-state" style="padding:8px 0">
+          <h1 style="font-size:20px">申请已提交</h1>
+          <p class="muted" style="font-size:13.5px;line-height:1.7">${AL.esc(res.message || '管理员审核通过后即可登录')}。<br>审核结果将通过站内公告告知，请稍后再尝试登录。</p>
+          <a class="btn btn-primary" href="#/login" style="margin-top:16px">返回登录</a>
+        </div>`;
+        AL.toast('注册申请已提交，等待管理员审核');
       } catch (err) {
-        if (err.code !== 'ACCOUNT_BANNED') alertEl.innerHTML = `<div class="alert alert-error">${AL.esc(err.message)}</div>`;
+        alertEl.innerHTML = `<div class="alert alert-error">${AL.esc(err.message)}</div>`;
         captchaToken = '';
         if (regWidget) regWidget.reset();
         btn.disabled = false;
-        btn.textContent = '创建账号并进入控制台';
+        btn.textContent = '提交注册申请';
       }
     });
   };
 
   AL.renderReset = async function (root) {
-    let site;
+    let site = {};
     try {
       site = await AL.loadSite();
     } catch (e) {
-      root.innerHTML = `<div class="empty-state" style="margin:80px auto;max-width:520px"><p>${AL.esc(e.message)}</p></div>`;
-      return;
+      // 站点配置加载失败不影响说明页展示
     }
-    const emailVerifyOn = site.email_verification_enabled !== false;
+    const contact = (site.admin_contact_email || '').trim();
     authShell(
       root,
       `<div class="auth-card wide">
-        <h1>重置密码</h1>
-        <p class="sub">${emailVerifyOn ? '通过注册邮箱接收 6 位一次性验证码（10 分钟有效），验证通过后设置新密码。' : '输入注册邮箱并设置新密码即可完成重置（当前站点已关闭邮箱验证码验证）。'}</p>
-        <div id="reset-alert"></div>
-        <div id="reset-step1">
-          <div class="field"><label>注册邮箱</label><input class="input" id="reset-email" type="email" placeholder="you@gmail.com" required></div>
-          ${emailVerifyOn && site.captcha_enabled !== false ? '<div id="reset-captcha"></div>' : ''}
-          <button class="btn btn-primary btn-block" id="reset-send" type="button">${emailVerifyOn ? '发送重置验证码' : '下一步'}</button>
+        <h1>找回密码</h1>
+        <p class="sub">AgentLink 不通过邮箱发送验证码，密码重置由管理员人工处理。</p>
+        <div class="stack-16">
+          <div class="alert alert-info">
+            <b>已登录？</b> 进入控制台「账号安全」即可直接修改密码。
+          </div>
+          <div class="alert alert-warn">
+            <b>忘记密码？</b> 请使用注册邮箱联系管理员${contact ? `（<a href="mailto:${AL.esc(contact)}" style="color:inherit;text-decoration:underline">${AL.esc(contact)}</a>）` : ''}，说明账号邮箱并申请重置。
+          </div>
         </div>
-        <div id="reset-step2" class="hidden">
-          ${emailVerifyOn ? '<div class="field"><label>邮箱验证码（6 位数字）</label><input class="input mono" id="reset-code" maxlength="6" placeholder="000000"></div>' : ''}
-          <div class="field"><label>新密码</label><input class="input" id="reset-pw" type="password" placeholder="设置新的高强度密码" autocomplete="new-password"><div class="hint">需满足：10–64 位、至少 3 类字符、不与邮箱相同或包含邮箱前缀、非弱密码/序列</div></div>
-          <div class="field"><label>确认新密码</label><input class="input" id="reset-pw2" type="password" placeholder="再次输入新密码" autocomplete="new-password"></div>
-          <button class="btn btn-primary btn-block" id="reset-confirm" type="button">确认重置密码</button>
-        </div>
-        <p class="muted center mt-20" style="font-size:13px"><a href="#/login" style="color:var(--cyan)">← 返回登录</a></p>
+        <a class="btn btn-primary btn-block mt-20" href="#/login">返回登录</a>
+        <a class="btn btn-secondary btn-block mt-12" href="#/">返回首页</a>
       </div>`
     );
-    const alertEl = root.querySelector('#reset-alert');
-    let captchaToken = '';
-    let widget = null;
-    if (emailVerifyOn && site.captcha_enabled !== false && root.querySelector('#reset-captcha')) {
-      widget = AL.mountCaptcha(root.querySelector('#reset-captcha'), 'reset_pwd', (tok) => {
-        captchaToken = tok;
-      });
-    }
-    const emailInput = root.querySelector('#reset-email');
-    root.querySelector('#reset-send').addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
-      const email = emailInput.value.trim();
-      alertEl.innerHTML = '';
-      if (!email) {
-        alertEl.innerHTML = '<div class="alert alert-error">请输入注册邮箱</div>';
-        return;
-      }
-      if (emailVerifyOn && site.captcha_enabled !== false && !captchaToken) {
-        alertEl.innerHTML = '<div class="alert alert-warn">请先完成滑块人机验证</div>';
-        return;
-      }
-      // 关闭邮箱验证码时无需发送验证码，直接进入设置新密码步骤
-      if (!emailVerifyOn) {
-        root.querySelector('#reset-step1').classList.add('hidden');
-        root.querySelector('#reset-step2').classList.remove('hidden');
-        alertEl.innerHTML = '';
-        return;
-      }
-      btn.disabled = true;
-      btn.textContent = '发送中…';
-      try {
-        const res = await AL.api('/api/v1/auth/reset/send', { method: 'POST', body: { email, captcha_token: captchaToken } });
-        root.querySelector('#reset-step2').classList.remove('hidden');
-        alertEl.innerHTML = `<div class="alert alert-success">${AL.esc(res.message)}${res.dev_code ? `<br>本次验证码：<b class="mono" style="font-size:16px;letter-spacing:2px">${AL.esc(res.dev_code)}</b>` : ''}</div>`;
-        btn.disabled = false;
-        btn.textContent = '重新发送（60 秒冷却）';
-        captchaToken = '';
-        if (widget) widget.reset();
-      } catch (err) {
-        alertEl.innerHTML = `<div class="alert alert-error">${AL.esc(err.message)}</div>`;
-        btn.disabled = false;
-        btn.textContent = '发送重置验证码';
-        if (widget) {
-          captchaToken = '';
-          widget.reset();
-        }
-      }
-    });
-    root.querySelector('#reset-confirm').addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
-      const email = emailInput.value.trim();
-      const codeEl = root.querySelector('#reset-code');
-      const new_password = root.querySelector('#reset-pw').value;
-      const new_password2 = root.querySelector('#reset-pw2').value;
-      alertEl.innerHTML = '';
-      if (new_password !== new_password2) {
-        alertEl.innerHTML = '<div class="alert alert-error">两次输入的新密码不一致</div>';
-        return;
-      }
-      const payload = { email, new_password };
-      if (codeEl) {
-        const code = codeEl.value.trim();
-        if (!code) {
-          alertEl.innerHTML = '<div class="alert alert-error">请输入邮箱验证码</div>';
-          return;
-        }
-        payload.code = code;
-      }
-      btn.disabled = true;
-      btn.textContent = '重置中…';
-      try {
-        const res = await AL.api('/api/v1/auth/reset/confirm', { method: 'POST', body: payload });
-        alertEl.innerHTML = `<div class="alert alert-success">${AL.esc(res.message)} <a href="#/login" style="color:var(--cyan);text-decoration:underline">前往登录</a></div>`;
-        root.querySelector('#reset-step2').classList.add('hidden');
-        root.querySelector('#reset-step1').classList.add('hidden');
-      } catch (err) {
-        alertEl.innerHTML = `<div class="alert alert-error">${AL.esc(err.message)}</div>`;
-      } finally {
-        btn.disabled = false;
-        btn.textContent = '确认重置密码';
-      }
-    });
   };
 })();
