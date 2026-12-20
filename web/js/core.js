@@ -76,6 +76,42 @@
     return `<span class="os-icon os-${os}" title="${AL.esc(info || '设备系统')}">${AL.icon(os, size || 18)}</span>`;
   };
 
+  // Lightweight, dependency-free dashboard primitives.
+  AL.donut = function (segments, options) {
+    const opts = options || {};
+    const total = segments.reduce((sum, item) => sum + Math.max(0, Number(item.value) || 0), 0);
+    const radius = 40;
+    const circumference = 2 * Math.PI * radius;
+    let offset = 0;
+    const rings = segments.map((item) => {
+      const length = total ? Math.max(0, Number(item.value) || 0) / total * circumference : 0;
+      const circle = `<circle cx="60" cy="60" r="${radius}" fill="none" stroke="${item.color}" stroke-width="12" stroke-dasharray="${length} ${circumference - length}" stroke-dashoffset="${-offset}"><title>${AL.esc(item.label)}: ${AL.esc(item.value)}</title></circle>`;
+      offset += length;
+      return circle;
+    }).join('');
+    return `<div class="dashboard-donut"><svg viewBox="0 0 120 120" role="img" aria-label="${AL.esc(opts.label || '')}"><circle cx="60" cy="60" r="${radius}" fill="none" stroke="var(--surface-secondary)" stroke-width="12"/>${rings}</svg><div class="dashboard-donut-value"><strong>${AL.esc(opts.value ?? total)}</strong><span>${AL.esc(opts.label || '')}</span></div></div>`;
+  };
+
+  AL.sparkline = function (values, options) {
+    const opts = options || {};
+    const points = (values || []).map((value) => Math.max(0, Number(value) || 0));
+    if (!points.length) return '<div class="muted center dashboard-empty">暂无趋势数据</div>';
+    const width = 520, height = 150, left = 8, right = 8, top = 12, bottom = 12;
+    const max = Math.max(1, ...points);
+    const coords = points.map((value, index) => {
+      const x = points.length === 1 ? width / 2 : left + index / (points.length - 1) * (width - left - right);
+      const y = height - bottom - value / max * (height - top - bottom);
+      return [x, y];
+    });
+    const path = coords.map(([x, y], index) => `${index ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+    const area = `${path} L${coords[coords.length - 1][0]},${height} L${coords[0][0]},${height} Z`;
+    return `<svg class="dashboard-sparkline" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${AL.esc(opts.label || '趋势图')}"><path d="${area}" fill="${opts.color || 'var(--primary)'}" opacity=".1"/><path d="${path}" fill="none" stroke="${opts.color || 'var(--primary)'}" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round"/>${coords.map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="3" fill="${opts.color || 'var(--primary)'}"><title>${AL.esc((opts.labels || [])[i] || '')}: ${AL.esc(points[i])}</title></circle>`).join('')}</svg>`;
+  };
+
+  AL.chartLegend = function (items) {
+    return `<div class="chart-legend">${items.map((item) => `<span><i style="background:${item.color}"></i>${AL.esc(item.label)}<b>${AL.esc(item.value)}</b></span>`).join('')}</div>`;
+  };
+
   // Native selects remain the form model; this adds mouse, touch and keyboard UI.
   AL.enhanceSelects = function (root) {
     (root || document).querySelectorAll('select.select:not([data-enhanced])').forEach((select) => {

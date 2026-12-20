@@ -52,6 +52,27 @@
           <div id="admin-body"><div class="card muted center" style="padding:40px">加载中…</div></div>
         </div>
       </div>
+      <div class="dashboard-grid mb-16">
+        <div class="card">
+          <div class="section-title">设备健康</div>
+          <div class="dashboard-ring-row">${AL.donut([
+            { label: '在线', value: d.online_devices, color: 'var(--success)' },
+            { label: '离线', value: Math.max(0, d.bound_keys - d.online_devices), color: 'var(--border-strong)' },
+          ], { label: '绑定设备', value: d.bound_keys })}${AL.chartLegend([{ label: '设备在线', value: d.online_devices, color: 'var(--success)' }, { label: '未绑定 Key', value: d.total_keys - d.bound_keys, color: 'var(--border-strong)' }])}</div>
+        </div>
+        <div class="card dashboard-span-2">
+          <div class="row between mb-12"><div class="section-title" style="margin:0">14 天流量仪表盘</div><span class="muted" style="font-size:12px">有效转发</span></div>
+          ${AL.sparkline(trend.map((t) => Number(t.valid_bytes || 0) / 1e9), { labels: trend.map((t) => t.date), color: 'var(--primary)', label: '近 14 天有效转发（GB）' })}
+          <div class="dashboard-footnote">每日有效转发流量（GB）</div>
+        </div>
+        <div class="card">
+          <div class="section-title">中继可用性</div>
+          <div class="dashboard-ring-row">${AL.donut([
+            { label: '在线', value: d.online_relays, color: 'var(--primary)' },
+            { label: '其他', value: Math.max(0, d.official_relays + d.community_relays - d.online_relays), color: 'var(--border-strong)' },
+          ], { label: '中继节点', value: d.official_relays + d.community_relays })}${AL.chartLegend([{ label: '官方', value: d.official_relays, color: 'var(--primary)' }, { label: '社区', value: d.community_relays, color: 'var(--success)' }])}</div>
+        </div>
+      </div>
     </div>`;
   }
 

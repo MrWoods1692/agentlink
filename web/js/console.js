@@ -164,12 +164,40 @@
     const monthScore = relayNodes.reduce((s, n) => s + Number(n.month_contribution || 0), 0);
     const monthBytes = relayNodes.reduce((s, n) => s + Number(n.month_valid_bytes || 0), 0);
     const list = anns.announcements || [];
+    const bound = keys.filter((k) => k.bound).length;
+    const onlineRelays = relayNodes.filter((n) => n.status === 'online').length;
+    const onlineDevices = keys.filter((k) => k.device && k.device.is_online);
+    const average = (metric) => onlineDevices.length ? onlineDevices.reduce((sum, k) => sum + Number((k.device.metrics || {})[metric] || 0), 0) / onlineDevices.length : 0;
     body.innerHTML = `
       <div class="stat-grid">
         <div class="stat-card"><div class="sc-label">${AL.icon('key', 14)} 设备 Key</div><div class="sc-value">${keys.length}</div><div class="sc-sub">已接入 ${keys.filter((k) => k.bound).length} 台 · 在线 ${online} 台</div></div>
         <div class="stat-card"><div class="sc-label">${AL.icon('activity', 14)} 在线设备</div><div class="sc-value" style="color:${online ? 'var(--emerald)' : 'var(--muted)'}">${online}</div><div class="sc-sub">不限设备数量 · 全部功能免费</div></div>
         <div class="stat-card"><div class="sc-label">${AL.icon('globe', 14)} 我的中继节点</div><div class="sc-value">${relayNodes.filter((n) => n.status === 'online').length}<span class="muted" style="font-size:14px;font-weight:400"> / ${relayNodes.length}</span></div><div class="sc-sub">${relay.allow_relay ? '可贡献社区中继' : '当前用户类型未开放中继'}</div></div>
         <div class="stat-card"><div class="sc-label">${AL.icon('zap', 14)} 本月贡献值</div><div class="sc-value" style="color:var(--cyan)">${AL.fmtScore(monthScore)}</div><div class="sc-sub">有效转发 ${AL.fmtBytes(monthBytes)}</div></div>
+      </div>
+      <div class="dashboard-grid mb-16">
+        <div class="card">
+          <div class="section-title">设备仪表盘</div>
+          <div class="dashboard-ring-row">${AL.donut([
+            { label: '在线', value: online, color: 'var(--success)' },
+            { label: '离线', value: Math.max(0, bound - online), color: 'var(--border-strong)' },
+          ], { label: '在线设备', value: online })}${AL.chartLegend([{ label: '已绑定设备', value: bound, color: 'var(--primary)' }, { label: '未绑定 Key', value: keys.length - bound, color: 'var(--border-strong)' }])}</div>
+        </div>
+        <div class="card dashboard-span-2">
+          <div class="row between mb-12"><div class="section-title" style="margin:0">设备资源概览</div><span class="muted" style="font-size:12px">在线设备平均值</span></div>
+          <div class="resource-gauges">
+            <div class="resource-gauge"><div class="resource-gauge-head"><span>${AL.icon('cpu', 15)} CPU</span><b>${average('cpu_percent').toFixed(1)}%</b></div><div class="meter ${average('cpu_percent') >= 85 ? 'hot' : average('cpu_percent') >= 60 ? 'warn' : 'ok'}"><i style="width:${Math.min(100, average('cpu_percent'))}%"></i></div></div>
+            <div class="resource-gauge"><div class="resource-gauge-head"><span>${AL.icon('layers', 15)} 内存</span><b>${average('mem_percent').toFixed(1)}%</b></div><div class="meter ${average('mem_percent') >= 85 ? 'hot' : average('mem_percent') >= 60 ? 'warn' : 'ok'}"><i style="width:${Math.min(100, average('mem_percent'))}%"></i></div></div>
+          </div>
+          <div class="dashboard-footnote">基于 ${onlineDevices.length} 台在线设备最近一次上报的遥测数据</div>
+        </div>
+        <div class="card">
+          <div class="section-title">中继仪表盘</div>
+          <div class="dashboard-ring-row">${AL.donut([
+            { label: '在线', value: onlineRelays, color: 'var(--primary)' },
+            { label: '其他', value: relayNodes.length - onlineRelays, color: 'var(--border-strong)' },
+          ], { label: '中继节点', value: relayNodes.length })}${AL.chartLegend([{ label: '在线节点', value: onlineRelays, color: 'var(--success)' }, { label: '本月有效转发', value: AL.fmtBytes(monthBytes), color: 'var(--primary)' }])}</div>
+        </div>
       </div>
       <div style="display:grid;grid-template-columns:1.45fr .75fr;gap:18px" class="ov-grid">
         <div>
