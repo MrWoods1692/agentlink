@@ -114,7 +114,9 @@ pub async fn seed(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
     seed_settings(pool).await?;
     migrate_download_links_installer(pool).await?;
     migrate_download_links_v102(pool).await?;
+    migrate_download_links_v104(pool).await?;
     seed_pages(pool).await?;
+    seed_about_page(pool).await?;
     // One-time migration: remove rows written by the old demo-data seeder.
     // Runs after seed_settings so its marker does not suppress normal site defaults.
     cleanup_legacy_demo_data(pool).await?;
@@ -179,6 +181,28 @@ async fn migrate_download_links_v102(pool: &SqlitePool) -> Result<(), Box<dyn st
         }
     }
     set_setting(pool, "download_v102_migrated", &json!(true), false, false, None).await?;
+    Ok(())
+}
+
+async fn migrate_download_links_v104(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
+    if get_setting_value(pool, "download_v104_migrated").await.is_some() {
+        return Ok(());
+    }
+    if let Some(existing) = get_setting_value(pool, "download_links").await {
+        if let Some(obj) = existing.as_object() {
+            let mut next = obj.clone();
+            for value in next.values_mut() {
+                if let Some(url) = value.as_str() {
+                    if url.contains("AgentLink-Setup-") {
+                        *value = json!(url.replace("AgentLink-Setup-1.0.2-x64.exe", "AgentLink-Setup-1.0.4-x64.exe"));
+                    }
+                }
+            }
+            next.insert("version".into(), json!("v1.0.4"));
+            set_setting(pool, "download_links", &Value::Object(next), false, true, None).await?;
+        }
+    }
+    set_setting(pool, "download_v104_migrated", &json!(true), false, false, None).await?;
     Ok(())
 }
 
@@ -615,6 +639,22 @@ fn default_pages() -> Vec<(&'static str, &'static str, Value)> {
                 {"title": "防自刷机制", "desc": "同一账号下 Key 互传流量直接剔除；高频重复会话与低熵数据流触发风控降权；单对设备占比过高自动降权并写入审计。"}
             ]
         })),
+        ("about", "intro", json!({
+            "title": "连接每一台设备，也连接每一位构建者",
+            "subtitle": "AgentLink 是面向 AI Agent 与开发者的开放远程控制基础设施。我们用克制的工具、端到端加密和社区协作，让跨设备工作更简单、更可靠。"
+        })),
+        ("about", "values", json!({
+            "title": "我们相信，好的基础设施应当简单可靠",
+            "items": [
+                {"icon": "shield", "title": "安全从默认开始", "desc": "设备独立凭证、ACL 来源控制与端到端加密，让远程访问保持清晰的信任边界。"},
+                {"icon": "terminal", "title": "专注开发者体验", "desc": "跨平台 Rust 客户端与直观的控制台，将复杂链路收进简单而熟悉的工具。"},
+                {"icon": "globe", "title": "由社区共同连接", "desc": "每一个自愿贡献的中继节点，都为开放网络增加一条更可靠的连接。"}
+            ]
+        })),
+        ("about", "story", json!({
+            "title": "为 Agent 构建开放的基础设施",
+            "description": "AgentLink 从一个朴素的想法出发：AI Agent 不应被限制在单一设备上。我们将远程终端、智能路由与分布式中继组合为轻量、免费、不限设备数量的服务，并以开源方式持续改进。"
+        })),
         ("auth", "login", json!({
             "title": "欢迎回来",
             "subtitle": "登录 AgentLink 控制台，管理你的设备、Key 与中继节点。",
@@ -645,6 +685,23 @@ async fn seed_pages(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>>
         .bind(section)
         .bind(content.to_string())
         .bind(now())
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn seed_about_page(pool: &SqlitePool) -> Result<(), Box<dyn std::error::Error>> {
+    for (slug, section, content) in default_pages().into_iter().filter(|(slug, _, _)| *slug == "about") {
+        sqlx::query(
+            "INSERT OR IGNORE INTO page_configs (id, page_slug, section_key, content_json, updated_by, updated_at)
+             VALUES (?, ?, ?, ?, NULL, ?)",
+        )
+        .bind(format!("page_{slug}_{section}"))
+        .bind(slug)
+        .bind(section)
+        .bind(content.to_string())
+        .bind(crate::util::now())
         .execute(pool)
         .await?;
     }

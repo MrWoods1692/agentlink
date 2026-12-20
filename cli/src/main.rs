@@ -6,7 +6,9 @@ mod ctx;
 mod daemon;
 mod logs;
 mod panel;
+mod network;
 mod proc;
+mod update;
 
 use clap::{Parser, Subcommand};
 
@@ -42,7 +44,7 @@ enum Commands {
     Stop,
     /// 重启后台守护进程
     Restart,
-    /// 查看设备绑定、在线状态、链路、中继与最新公告
+    /// 查看设备绑定、在线状态、链路与中继
     Status,
     /// 前台运行守护进程（内部使用）
     #[command(hide = true)]
@@ -63,7 +65,7 @@ enum Commands {
         #[command(subcommand)]
         sub: Option<RelayCmd>,
     },
-    /// 网络出口与代理配置：status / mode / test / public-endpoint
+    /// 网络直连与公网入口配置：status / mode / test / public-endpoint
     Net {
         #[command(subcommand)]
         sub: Option<NetCmd>,
@@ -86,7 +88,7 @@ enum Commands {
         #[arg(long)]
         port: Option<u16>,
     },
-    /// 检查并下载新版本
+    /// 检查、下载并自动安装新版本
     Update,
 }
 
@@ -162,8 +164,8 @@ async fn main() {
         Commands::Relay { sub } => match sub.unwrap_or(RelayCmd::Status) {
             RelayCmd::Status => commands::cmd_relay_status().await,
             RelayCmd::Limit { rate } => commands::cmd_relay_limit(&rate),
-            RelayCmd::Enable => commands::cmd_relay_toggle(true),
-            RelayCmd::Disable => commands::cmd_relay_toggle(false),
+            RelayCmd::Enable => commands::cmd_relay_toggle(true).await,
+            RelayCmd::Disable => commands::cmd_relay_toggle(false).await,
             RelayCmd::Name { name } => commands::cmd_relay_name(&name),
         },
         Commands::Net { sub } => match sub.unwrap_or(NetCmd::Status) {

@@ -94,7 +94,7 @@ pub async fn public_site_config(state: &AppState) -> Value {
         "oauth".into(),
         json!({"github": {"enabled": github_enabled}, "linuxdo": {"enabled": linuxdo_enabled}}),
     );
-    map.insert("app_version".into(), json!("1.0.0"));
+    map.insert("app_version".into(), json!(env!("CARGO_PKG_VERSION")));
     let config_version: Option<String> = sqlx::query_scalar("SELECT MAX(updated_at) FROM site_settings")
         .fetch_one(&state.pool)
         .await

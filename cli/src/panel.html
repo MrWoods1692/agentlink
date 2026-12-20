@@ -163,6 +163,7 @@
   nav button.active{color:var(--primary);border-bottom-color:var(--primary)}
   .card,.stat,.empty{border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-card)}
   .card h2{font-family:var(--sans);font-size:12px;letter-spacing:0;text-transform:none;font-weight:600}
+  .card{overflow-x:visible}.card h2{font-size:14px;letter-spacing:-.01em}.update-card{background:var(--primary-soft);border-color:color-mix(in srgb,var(--primary) 16%,var(--border))}
   .stat .lbl{font-family:var(--sans);letter-spacing:0;text-transform:none;font-weight:500}
   .stat .val{font-family:var(--sans);font-weight:650;letter-spacing:-.035em}
   .meter,.meter i{border-radius:999px}.meter i{background:var(--primary)}
@@ -229,7 +230,7 @@
   <h1>AgentLink 本地管理面板 <span class="tag" id="ver-tag">v1.0.0</span></h1>
   <nav id="nav">
     <button data-tab="overview" class="active">状态总览</button>
-    <button data-tab="network">网络与代理</button>
+    <button data-tab="network">网络连接</button>
     <button data-tab="relay">中继贡献</button>
     <button data-tab="service">Key 与服务</button>
     <button data-tab="security">安全与 ACL</button>
@@ -238,6 +239,7 @@
   <div style="margin-left:auto" class="row">
     <span class="badge b-green" id="online-badge"><span style="width:6px;height:6px;border-radius:50%;background:currentColor"></span>守护进程运行中</span>
   </div>
+  <button class="btn sm primary hidden" id="update-notice" title="安装新版本">发现新版本</button>
 </header>
 <main id="main"><div class="empty">加载中…</div></main>
 <div class="toast-wrap" id="toasts"></div>
@@ -265,7 +267,7 @@
     if (body && !(body instanceof FormData)) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
     let res;
     try {
-      res = await fetch(path, { method: opts.method || 'GET', headers, body, credentials: 'same-origin', signal: AbortSignal.timeout(12000) });
+      res = await fetch(path, { method: opts.method || 'GET', headers, body, credentials: 'same-origin', signal: AbortSignal.timeout(opts.timeout || 12000) });
     } catch (e) {
       throw new Error(e.name === 'TimeoutError' ? '本地面板响应超时，请检查客户端状态' : '无法连接本地面板，请检查客户端状态');
     }
@@ -290,7 +292,6 @@
     const key = d.key || {};
     const o = d.owner || {};
     const m = s.metrics || {};
-    const anns = d.announcements || [];
     const relays = d.relay_nodes || [];
     $('#main').innerHTML = `
       ${d.error ? `<div class="alert a-warn">无法连接控制面获取完整信息：${esc(d.message || '')}（本地遥测仍可查看）</div>` : ''}
@@ -300,7 +301,6 @@
         <div class="stat"><div class="lbl">运行时长</div><div class="val" style="font-size:18px">${fmtDur(s.uptime_sec || 0)}</div><div class="muted" style="font-size:11.5px">PID 守护进程 · v${esc(s.app_version || '')}</div></div>
         <div class="stat"><div class="lbl">账号类型</div><div class="val" style="font-size:18px">${esc(o.user_type_name || '-')}</div><div class="muted" style="font-size:11.5px">${o.role === 'superadmin' ? '超级管理员' : o.role === 'admin' ? '管理员' : esc(o.nickname || '')}</div></div>
       </div>
-      ${anns.filter(a => a.level !== 'info').slice(0, 1).map(a => `<div class="alert ${a.level === 'urgent' ? 'a-err' : 'a-warn'}"><b>[${a.level === 'urgent' ? '紧急' : '重要'}] ${esc(a.title)}</b><div style="margin-top:4px;white-space:pre-wrap">${esc((a.content_md || '').replace(/[*#`]/g, '').slice(0, 220))}</div></div>`).join('')}
       <div class="grid g2">
         <div class="card">
           <h2>实时硬件负载</h2>
@@ -322,10 +322,6 @@
             <dt>日志目录</dt><dd class="mono" style="font-size:11px">${esc(s.logs_dir || '-')}</dd>
           </dl>
         </div>
-      </div>
-      <div class="card">
-        <h2>平台公告</h2>
-        ${anns.length ? anns.slice(0, 5).map(a => `<div style="padding:9px 0;border-bottom:1px solid var(--border)"><div class="row" style="gap:8px"><span class="badge ${a.level === 'urgent' ? 'b-red' : a.level === 'important' ? 'b-amber' : 'b-gray'}">${a.level === 'urgent' ? '紧急' : a.level === 'important' ? '重要' : '普通'}</span><b style="font-size:13px">${esc(a.title)}</b><span class="muted" style="margin-left:auto;font-size:11px">${fmtTime(a.publish_at || a.created_at)}</span></div><div class="muted" style="font-size:12px;margin-top:5px;white-space:pre-wrap">${esc((a.content_md || '').slice(0, 300))}</div></div>`).join('') : '<div class="empty">暂无公告</div>'}
       </div>`;
   }
 
@@ -333,60 +329,42 @@
     const s = statusData || {};
     api('/api/panel/network').then(net => {
       state.netMode = net.net_mode || 'direct';
-      const modes = [
-        ['direct', '本机直连', '忽略环境变量与系统代理，强制走默认网络直连'],
-        ['system', '跟随系统代理', '自动读取 OS 代理与 HTTP_PROXY / HTTPS_PROXY / ALL_PROXY 环境变量'],
-        ['proxy', '自定义代理', 'HTTP / HTTPS / SOCKS5 上游代理，含鉴权与远程 DNS'],
-        ['custom', '其他自定义出口', '绑定指定本地网卡/源 IP（多网卡主机分流）'],
-      ];
       $('#main').innerHTML = `
         <div class="card">
-          <h2>网络出口模式</h2>
-          <div class="mode-grid">
-            ${modes.map(([k, name, desc]) => `<div class="mode-card ${net.net_mode === k ? 'active' : ''}" data-mode="${k}"><b>${name}</b><span>${desc}</span></div>`).join('')}
-          </div>
-          <div class="grid g2">
-            <label class="field">代理地址（proxy 模式，支持 http:// https:// socks5://，可含账号密码）
-              <input id="net-proxy" placeholder="http://127.0.0.1:7890 或 socks5://user:pass@host:1080" value="${esc(net.proxy_url || '')}">
-            </label>
-            <label class="field">绑定网卡 / 源 IP（custom 模式，填写本地 IP）
-              <input id="net-bind" placeholder="例如 192.168.1.20" value="${esc(net.bind_interface || '')}">
-            </label>
-          </div>
-          <div class="alert a-info">局域网与 P2P 保护：localhost、127.0.0.1 与 RFC1918 内网网段默认绕过代理。代理与源 IP 设置目前用于 HTTP 请求，主 WebSocket 仍使用直连。</div>
-          <h2 style="margin-top:18px">NAT 机 / 端口转发公网入口（单方公网直连与中继贡献）</h2>
+          <h2>本机网络直连</h2>
+          <div class="alert a-info">AgentLink 通过本机默认网络直接连接控制面和 Agent 会话，不使用系统或自定义代理。要贡献中继，请配置从公网 TCP 端口到本机监听端口的映射。</div>
+          <h2 style="margin-top:18px">公网入口与中继端口映射</h2>
           <div class="grid g4">
             <label class="field">公网地址（IPv4 / IPv6 / 域名）<input id="pe-host" placeholder="nat1.example.com" value="${esc(net.custom_public_host || '')}"></label>
             <label class="field">公网映射端口<input id="pe-ext" type="number" placeholder="34567" value="${net.custom_public_port || ''}"></label>
             <label class="field">本机监听端口<input id="pe-local" type="number" placeholder="${s.relay && s.relay.relay_port || 19900}" value="${net.custom_local_port || ''}"></label>
-            <label class="field">协议<select id="pe-proto"><option value="tcp" ${net.custom_proto === 'tcp' ? 'selected' : ''}>TCP</option><option value="udp" ${net.custom_proto === 'udp' ? 'selected' : ''}>UDP (QUIC)</option><option value="both" ${net.custom_proto === 'both' ? 'selected' : ''}>TCP + UDP</option></select></label>
+            <label class="field">传输协议<select id="pe-proto"><option value="tcp">TCP（中继必需）</option></select></label>
           </div>
           <div class="row wrap">
             <button class="btn primary" id="net-save">保存并热生效</button>
-            <button class="btn" id="net-test">连通性自检 / 探测公网入口</button>
+            <button class="btn" id="pe-verify">验证公网入口</button>
+            <button class="btn" id="net-test">网络连通性自检</button>
             <span class="muted" style="font-size:12px">NAT 类型：${esc(net.nat_type || s.nat_type || '-')} · 本机内网 IP：${esc(net.lan_ip || s.lan_ip || '-')}</span>
           </div>
           <div id="net-test-result" class="mt12"></div>
         </div>`;
-      $$('.mode-card').forEach(c => c.addEventListener('click', () => {
-        state.netMode = c.dataset.mode;
-        $$('.mode-card').forEach(x => x.classList.toggle('active', x === c));
-      }));
       $('#net-save').addEventListener('click', async () => {
         const host = $('#pe-host').value.trim();
         const ext = Number($('#pe-ext').value || 0);
         const local = Number($('#pe-local').value || 0);
         const body = {
           net_mode: state.netMode,
-          proxy_url: $('#net-proxy').value.trim(),
-          bind_interface: $('#net-bind').value.trim(),
+          proxy_url: '',
+          bind_interface: '',
           custom_public_host: host,
           custom_public_port: ext,
           custom_local_port: local,
           custom_proto: $('#pe-proto').value,
-          public_endpoint_verified: net.public_endpoint_verified === true,
         };
         try { const r = await api('/api/panel/network', { method: 'PUT', body }); toast(r.message || '已保存'); await refresh(); } catch (e) { toast(e.message, 'err'); }
+      });
+      $('#pe-verify').addEventListener('click', async () => {
+        try { const r = await api('/api/panel/public-endpoint/verify', { method: 'POST' }); toast(r.message); } catch (e) { toast(e.message + '，中继不会开启', 'err'); }
       });
       $('#net-test').addEventListener('click', async () => {
         const box = $('#net-test-result'); box.innerHTML = '<span class="muted">正在检测…</span>';
@@ -416,7 +394,7 @@
           <div class="grid g2">
             <div>
               <label class="switch mb12"><input type="checkbox" id="relay-enabled" ${r.enabled ? 'checked' : ''}><span class="tr"></span><span>愿意贡献闲置带宽成为社区中继节点</span></label>
-              <div class="alert a-info" style="font-size:12px">中继仅按会话 ID 转发端到端加密密文，无法解密 Shell 命令与输出。可随时关闭，节点会从官网地图下线。公网可达环境（公网 IP 或 NAT 端口映射）效果最佳。</div>
+              <div class="alert a-info" style="font-size:12px">中继仅转发端到端加密密文，无法解密 Shell 内容。开启前必须通过服务端公网 TCP 入站探测；未配置端口映射时无法开启。</div>
               <label class="field">自定义节点名称（2–32 字符，同步展示于地图、节点列表与排行榜）<input id="relay-name" maxlength="32" value="${esc(r.node_name || '')}" placeholder="留空自动按主机名 + 城市命名"></label>
               <div class="grid g2">
                 <label class="field">贡献带宽上限（Mbps，填 0 表示不限速）<input id="relay-limit" type="number" min="0" step="1" value="${Number(r.limit_mbps || 0)}"></label>
@@ -482,9 +460,11 @@
             <button class="btn danger" id="svc-stop">停止守护进程</button>
             <button class="btn" id="svc-diag">导出诊断包（脱敏）</button>
           </div>
-          <div class="alert a-info mt16" style="font-size:12px">本地管理面板默认仅监听 127.0.0.1 并需要访问令牌。<br>更新 CLI：在终端执行 <span class="mono">agentlink update</span>。</div>
+          <div class="card update-card mt16"><h2>客户端更新</h2><div id="update-state"><span class="muted">正在检查新版本…</span></div></div>
+          <div class="alert a-info mt16" style="font-size:12px">本地管理面板仅监听 127.0.0.1 并需要访问令牌。自动更新使用官方 HTTPS 发布文件，失败时保留原版本。</div>
         </div>
       </div>`;
+    if (updateRelease) renderUpdate();
     $('#autostart-toggle').addEventListener('change', async (e) => {
       try { const r = await api('/api/panel/autostart', { method: 'PUT', body: { enabled: e.target.checked } }); toast(r.message || '已更新'); } catch (err) { toast(err.message, 'err'); e.target.checked = !e.target.checked; }
     });
@@ -511,9 +491,32 @@
       a.href = URL.createObjectURL(blob);
       a.download = 'agentlink-diagnostics.json';
       document.body.appendChild(a); a.click(); a.remove();
-      toast('诊断包已导出（Key 与代理密码已脱敏）');
+      toast('诊断包已导出（Key 与敏感配置已脱敏）');
     } catch (e) { toast(e.message, 'err'); }
   }
+
+  let updateRelease = null;
+  async function checkUpdate() {
+    try {
+      updateRelease = await api('/api/panel/update');
+      const button = $('#update-notice');
+      button.classList.toggle('hidden', !updateRelease.available);
+      if (updateRelease.available) button.textContent = '更新至 v' + updateRelease.latest;
+      if (tab === 'service') renderUpdate();
+    } catch (_) { /* A temporary network error must not block the local panel. */ }
+  }
+  function renderUpdate() {
+    const box = $('#update-state'); if (!box) return;
+    if (!updateRelease) { box.innerHTML = '<button class="btn" id="update-check">重新检查</button>'; $('#update-check').addEventListener('click', checkUpdate); return; }
+    box.innerHTML = updateRelease.available ? `<div class="row between wrap"><div><b>发现新版本 v${esc(updateRelease.latest)}</b><div class="muted" style="font-size:12px">当前版本 v${esc(updateRelease.current)} · 安装后自动重启后台服务</div></div><button class="btn primary" id="update-install">立即更新</button></div>` : '<span class="badge b-green">已是最新版本</span>';
+    const button = $('#update-install');
+    if (button) button.addEventListener('click', async () => {
+      button.disabled = true; button.textContent = '正在下载并安装…';
+      try { const r = await api('/api/panel/update', { method: 'POST', timeout: 200000 }); toast(r.message); setTimeout(() => location.reload(), 4500); }
+      catch (e) { toast(e.message, 'err'); button.disabled = false; button.textContent = '重试更新'; }
+    });
+  }
+  $('#update-notice').addEventListener('click', () => { $('[data-tab="service"]').click(); setTimeout(() => $('#update-install')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); });
 
   function renderSecurity() {
     const d = overviewData || {};
@@ -608,6 +611,8 @@
   }));
 
   refresh();
+  checkUpdate();
+  setInterval(checkUpdate, 24 * 60 * 60 * 1000);
   setInterval(async () => {
     if (tab === 'overview' || tab === 'relay' || tab === 'network') {
       await loadStatus();

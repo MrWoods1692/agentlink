@@ -58,7 +58,7 @@
     return `<header class="site-header"><div class="container header-inner">
       <a class="brand" href="#/">${AL.brandMark()}<span>${name}</span></a>
       <nav class="nav-links" id="nav-links">${links.map(([h, l]) => `<a href="#/${h}" class="${active === h ? 'active' : ''}">${l}</a>`).join('')}
-                <details class="nav-dropdown"><summary>更多 ${AL.icon('chevron', 12)}</summary><div><a href="#/legal/terms">使用文档 ${AL.icon('external', 13)}</a><a href="#/relay" data-scroll="leaderboard">贡献排行榜 ${AL.icon('chevron', 13)}</a></div></details>
+                <details class="nav-dropdown"><summary>更多 ${AL.icon('chevron', 12)}</summary><div><a class="${active === 'about' ? 'active' : ''}" href="#/about">关于 AgentLink ${AL.icon('chevron', 13)}</a><a href="#/legal/terms">使用文档 ${AL.icon('external', 13)}</a><a href="#/relay" data-scroll="leaderboard">贡献排行榜 ${AL.icon('chevron', 13)}</a></div></details>
       </nav>
       <div class="header-actions">
         ${AL.theme.buttonHtml()}
@@ -77,6 +77,7 @@
       { label: '用户协议', href: '#/legal/terms' },
       { label: '隐私政策', href: '#/legal/privacy' },
       { label: '使用规范', href: '#/legal/rules' },
+      { label: '关于 AgentLink', href: '#/about' },
     ];
     return `<footer class="site-footer"><div class="container footer-inner">
       <div style="max-width:340px">
@@ -451,6 +452,39 @@
     const pg = root.querySelector('.device-grid');
     if (pg && window.innerWidth <= 900) pg.style.gridTemplateColumns = '1fr 1fr';
     if (pg && window.innerWidth <= 600) pg.style.gridTemplateColumns = '1fr';
+  };
+
+  AL.renderAbout = async function (root) {
+    let page;
+    try { page = await AL.loadPage('about'); } catch (e) {
+      root.innerHTML = `<div class="empty-state" style="margin:80px auto;max-width:520px"><p>${AL.esc(e.message)}</p></div>`;
+      return;
+    }
+    const intro = page.sections.intro || {};
+    const values = (page.sections.values || {}).items || [];
+    const story = page.sections.story || {};
+    root.innerHTML = `
+      ${AL.header('about')}
+      <main>
+        <section class="hero about-hero"><div class="container about-hero-inner">
+          <div><div class="hero-badge"><span class="pulse-dot"></span>ABOUT AGENTLINK</div>
+            <h1>${AL.esc(intro.title || '连接每一台设备，也连接每一位构建者')}</h1>
+            <p class="lead">${AL.esc(intro.subtitle || '')}</p>
+            <div class="row gap-8 wrap"><a class="btn btn-primary btn-lg" href="#/download">${AL.icon('download', 16)} 开始使用 AgentLink</a><a class="btn btn-lg" href="https://github.com/MrWoods1692/agentlink" target="_blank" rel="noopener">${AL.icon('external', 16)} GitHub 开源项目</a></div>
+          </div>
+          <div class="about-mark" aria-hidden="true"><span>${AL.icon('zap', 48)}</span><i></i><i></i><i></i></div>
+        </div></section>
+        <section class="section"><div class="container">
+          <div class="section-head"><div class="eyebrow">OUR PRINCIPLES</div><h2>${AL.esc((page.sections.values || {}).title || '我们相信，好的基础设施应当简单可靠')}</h2></div>
+          <div class="bento about-values">${values.map((item) => `<div class="bento-card"><div class="bento-icon">${AL.icon(item.icon || 'check', 22)}</div><h3>${AL.esc(item.title)}</h3><p>${AL.esc(item.desc)}</p></div>`).join('')}</div>
+        </div></section>
+        <section class="section section-alt"><div class="container about-story-grid">
+          <div><div class="eyebrow">BUILT IN THE OPEN</div><h2>${AL.esc(story.title || '为 Agent 构建开放的基础设施')}</h2><p class="about-story-text">${AL.esc(story.description || '')}</p></div>
+          <div class="about-links"><a class="card card-hover" href="https://github.com/MrWoods1692/agentlink" target="_blank" rel="noopener">${AL.icon('external', 22)}<div><h3>在 GitHub 上参与建设</h3><p>查看代码、提交问题与改进建议。</p></div>${AL.icon('chevron', 18)}</a><a class="card card-hover" href="#/relay">${AL.icon('globe', 22)}<div><h3>探索社区中继</h3><p>让闲置带宽成为开放的加密网络。</p></div>${AL.icon('chevron', 18)}</a><a class="card card-hover" href="#/legal/privacy">${AL.icon('shield', 22)}<div><h3>阅读隐私政策</h3><p>了解我们如何保护设备与账号数据。</p></div>${AL.icon('chevron', 18)}</a></div>
+        </div></section>
+        <section class="section"><div class="container"><div class="cta-band row between gap-16 wrap"><div><h2>从一台设备开始</h2><p class="muted">下载客户端，连接你的 AI Agent。</p></div><a class="btn btn-primary btn-lg" href="#/register">免费创建账号 ${AL.icon('chevron', 16)}</a></div></div></section>
+      </main>${AL.footer()}`;
+    AL.bindCommon(root);
   };
 
   AL.renderLegal = async function (root, slug) {

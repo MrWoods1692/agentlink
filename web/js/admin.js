@@ -770,7 +770,7 @@
       if (!keepWorking) working = cmsClone(sections);
       const keys = Object.keys(sections);
       if (!keys.includes(activeSection)) activeSection = keys[0] || '';
-      const previewLink = { home: '#/', download: '#/download', relay: '#/relay', legal: '#/legal/terms', auth: '#/login' }[slug] || '#/';
+      const previewLink = { home: '#/', download: '#/download', relay: '#/relay', about: '#/about', legal: '#/legal/terms', auth: '#/login' }[slug] || '#/';
       body.innerHTML = `
         <div class="card tight mb-16">
           <div class="row gap-12 wrap">

@@ -1,17 +1,12 @@
 use dialoguer::{Confirm, Input};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::time::Duration;
 
 use crate::config;
 use crate::ctx::Ctx;
 use crate::crypto::Identity as CryptoIdentity;
 use crate::proc as sysproc;
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
 
 pub fn pid_alive(pid: u32) -> bool {
     #[cfg(target_os = "windows")]
@@ -362,7 +357,7 @@ pub async fn cmd_status() -> Result<(), String> {
         None => println!("  守护进程    : 未运行"),
     }
     println!("  本地面板    : http://127.0.0.1:{}/", cfg.panel_port);
-    println!("  网络模式    : {}{}", cfg.net_mode, if cfg.proxy_url.is_empty() { String::new() } else { format!(" ({})", crate::logs::redact_url(&cfg.proxy_url)) });
+    println!("  网络模式    : 本机直连");
     println!("  中继贡献    : {}", if cfg.relay_enabled { format!("开启 · 上限 {}", if cfg.relay_limit_mbps > 0.0 { format!("{} Mbps", cfg.relay_limit_mbps) } else { "不限速".into() }) } else { "关闭".into() });
     println!("  开机自启    : {}", if cfg.autostart { "已启用" } else { "未启用" });
 
@@ -387,23 +382,11 @@ pub async fn cmd_status() -> Result<(), String> {
                     println!("  链路类型    : {}", d.get("current_route").and_then(|v| v.as_str()).unwrap_or("-"));
                 }
             }
-            if let Some(a) = body.get("latest_announcement") {
-                if !a.is_null() {
-                    println!("  最新公告    : [{}] {}", a.get("level").and_then(|v| v.as_str()).unwrap_or("info"), a.get("title").and_then(|v| v.as_str()).unwrap_or(""));
-                }
-            }
         }
         Err(e) => println!("  云端状态    : 无法连接控制面 ({})", e),
     }
-    if let Some(a) = body_latest_announcement(&client, &base).await {
-        let _ = a;
-    }
     println!("  ────────────────────────────────────────────\n");
     Ok(())
-}
-
-async fn body_latest_announcement(_client: &reqwest::Client, _base: &str) -> Option<String> {
-    None
 }
 
 pub async fn cmd_run() -> Result<(), String> {
@@ -568,7 +551,7 @@ pub fn cmd_relay_limit(rate: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn cmd_relay_toggle(enable: bool) -> Result<(), String> {
+pub async fn cmd_relay_toggle(enable: bool) -> Result<(), String> {
     let mut cfg = config::load_config();
     if cfg.key.is_empty() {
         return Err("尚未初始化，请先运行 agentlink setup".into());
@@ -576,10 +559,13 @@ pub fn cmd_relay_toggle(enable: bool) -> Result<(), String> {
     if enable && cfg.relay_node_name.chars().count() > 0 && cfg.relay_node_name.chars().count() < 2 {
         return Err("节点名称需为 2–32 个字符".into());
     }
+    if enable {
+        crate::network::enable_relay(&mut cfg).await?;
+    }
     cfg.relay_enabled = enable;
     config::save_config(&cfg)?;
     if enable {
-        println!("中继贡献已开启，守护进程将在约 10 秒内上报心跳并出现在官网节点地图中");
+        println!("公网入口验证通过，中继贡献已开启。守护进程将在约 10 秒内上报心跳");
         if read_pid().filter(|p| pid_alive(*p)).is_none() {
             println!("提示：守护进程当前未运行，请执行 agentlink start");
         }
@@ -610,10 +596,7 @@ pub fn cmd_net_status() {
     let cfg = config::load_config();
     println!("\n  AgentLink 网络出口状态");
     println!("  ────────────────────────────────────────────");
-    println!("  网络模式      : {}", cfg.net_mode);
-    println!("  代理地址      : {}", if cfg.proxy_url.is_empty() { "-".into() } else { crate::logs::redact_url(&cfg.proxy_url) });
-    println!("  绑定网卡/源IP : {}", if cfg.bind_interface.is_empty() { "-".into() } else { cfg.bind_interface.clone() });
-    println!("  内网绕过      : localhost, 127.0.0.1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16（LAN 直连优先）");
+    println!("  网络模式      : 本机直连（不使用系统代理）");
     println!("  本机内网 IP   : {}", sysproc::local_ip());
     println!("  NAT 类型      : {}", sysproc::detect_nat_type());
     if cfg.custom_public_host.is_empty() {
@@ -624,26 +607,16 @@ pub fn cmd_net_status() {
     println!("  ────────────────────────────────────────────\n");
 }
 
-pub fn cmd_net_mode(mode: &str, proxy: Option<String>, bind: Option<String>) -> Result<(), String> {
+pub fn cmd_net_mode(mode: &str, _proxy: Option<String>, _bind: Option<String>) -> Result<(), String> {
     let mut cfg = config::load_config();
-    if !["direct", "system", "proxy", "custom"].contains(&mode) {
-        return Err("网络模式仅支持 direct | system | proxy | custom".into());
+    if mode != "direct" {
+        return Err("当前版本固定使用本机直连，不再支持代理配置".into());
     }
     cfg.net_mode = mode.to_string();
-    if let Some(p) = proxy {
-        cfg.proxy_url = p.trim().to_string();
-    }
-    if let Some(b) = bind {
-        cfg.bind_interface = b.trim().to_string();
-    }
-    if mode == "proxy" && cfg.proxy_url.is_empty() {
-        return Err("proxy 模式需要提供代理地址，例如 agentlink net mode proxy --proxy http://127.0.0.1:7890".into());
-    }
+    cfg.proxy_url.clear();
+    cfg.bind_interface.clear();
     config::save_config(&cfg)?;
-    println!("网络出口模式已切换为 {}（请执行 agentlink restart 使运行中的守护进程加载新配置）", mode);
-    if mode == "proxy" {
-        println!("代理地址: {}", crate::logs::redact_url(&cfg.proxy_url));
-    }
+    println!("网络出口已设置为本机直连");
     Ok(())
 }
 
@@ -651,7 +624,7 @@ pub async fn cmd_net_test() -> Result<(), String> {
     let cfg = config::load_config();
     let client = sysproc::build_http_client(&cfg);
     let base = config::server_http_base(&cfg);
-    println!("\n  网络连通性自检 · 模式={}  代理={}", cfg.net_mode, if cfg.proxy_url.is_empty() { "-".into() } else { crate::logs::redact_url(&cfg.proxy_url) });
+    println!("\n  网络连通性自检 · 本机直连");
     println!("  ────────────────────────────────────────────");
     let t0 = std::time::Instant::now();
     match client.get(format!("{}/healthz", base)).send().await {
@@ -726,34 +699,9 @@ pub async fn cmd_public_endpoint(action: &str, host: Option<String>, external_po
             if cfg.custom_public_host.is_empty() || cfg.custom_public_port == 0 {
                 return Err("尚未配置公网入口，请先执行 net public-endpoint set --host ... --external-port ...".into());
             }
-            let resp = client
-                .post(format!("{}/api/v1/devices/public-endpoint", base))
-                .header("X-Agent-Key", &cfg.key)
-                .json(&json!({
-                    "host": cfg.custom_public_host,
-                    "external_port": cfg.custom_public_port,
-                    "local_port": cfg.custom_local_port,
-                    "proto": cfg.custom_proto,
-                }))
-                .send()
-                .await
-                .map_err(|e| format!("验证请求失败: {}", e))?;
-            let status = resp.status();
-            let body: Value = resp.json().await.unwrap_or(json!({}));
-            if status.is_success() {
-                let verified = body.get("verified").and_then(|v| v.as_bool()).unwrap_or(false);
-                cfg.public_endpoint_verified = verified;
-                config::save_config(&cfg)?;
-                if verified {
-                    println!("[✓] 公网入口已通过服务端入站探测: {}:{} → 本地 {} ({})", cfg.custom_public_host, cfg.custom_public_port, cfg.custom_local_port, cfg.custom_proto);
-                    println!("    该入口已可用于单方公网直连与社区中继节点");
-                } else {
-                    println!("[!] 服务端入站探测未通过: {}", body.get("message").and_then(|v| v.as_str()).unwrap_or("端口不可达或 SSRF 防护拒绝"));
-                }
-                Ok(())
-            } else {
-                Err(print_api_error(status.as_u16(), &body))
-            }
+            let message = crate::network::verify_endpoint(&mut cfg).await?;
+            println!("[✓] {}", message);
+            Ok(())
         }
         "clear" => {
             cfg.custom_public_host = String::new();
@@ -891,68 +839,11 @@ pub fn cmd_panel(open: bool, port: Option<u16>) -> Result<(), String> {
 
 pub async fn cmd_update() -> Result<(), String> {
     let cfg = config::load_config();
-    let current = env!("CARGO_PKG_VERSION");
-    let client = sysproc::build_http_client(&cfg);
-    let base = config::server_http_base(&cfg);
-    let sec = client
-        .get(format!("{}/api/v1/public/site-config", base))
-        .send()
-        .await
-        .map_err(|e| format!("检查更新失败: {}", e))?
-        .json::<Value>()
-        .await
-        .unwrap_or(json!({}));
-    let latest = sec
-        .get("download_links")
-        .and_then(|v| v.get("version"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim_start_matches('v')
-        .to_string();
-    println!("当前版本: v{} · 最新版本: v{}", current, if latest.is_empty() { current } else { &latest });
-    let version_parts = |v: &str| -> Option<Vec<u64>> {
-        v.split('.').map(|p| p.parse::<u64>().ok()).collect()
-    };
-    if latest.is_empty() || version_parts(&latest).zip(version_parts(current)).map(|(a, b)| a <= b).unwrap_or(false) {
-        println!("已是最新版本，无需更新");
-        return Ok(());
-    }
-    if version_parts(&latest).is_none() || version_parts(current).is_none() {
-        return Err("服务端版本号格式无效，请前往官网下载页手动更新".into());
-    }
-    let key = if cfg!(windows) {
-        if cfg!(target_arch = "aarch64") { "windows_arm64" } else { "windows_x64" }
-    } else if cfg!(target_os = "macos") {
-        if cfg!(target_arch = "aarch64") { "macos_arm64" } else { "macos_intel" }
-    } else if cfg!(target_arch = "aarch64") {
-        "linux_arm64"
-    } else {
-        "linux_x64"
-    };
-    let url = sec
-        .get("download_links")
-        .and_then(|v| v.get(key))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    if url.is_empty() {
-        println!("发现新版本 v{}，但后台未配置当前平台下载地址，请前往官网下载页手动更新", latest);
-        return Ok(());
-    }
-    if !url.starts_with("https://") {
-        return Err("下载地址必须使用 HTTPS，已取消更新".into());
-    }
-    println!("发现新版本 v{}，下载地址: {}", latest, url);
-    let out_dir = config::home_dir().join("updates");
-    let _ = std::fs::create_dir_all(&out_dir);
-    let out_path = out_dir.join(format!("agentlink-{}{}", latest, if cfg!(windows) { ".exe" } else { "" }));
-    println!("正在下载到 {} …", out_path.display());
-    let resp = client.get(url).send().await.map_err(|e| format!("下载失败: {}", e))?;
-    if !resp.status().is_success() {
-        return Err(format!("下载失败: HTTP {}", resp.status()));
-    }
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-    std::fs::write(&out_path, &bytes).map_err(|e| e.to_string())?;
-    println!("[✓] 已下载 {} 字节到 {}", bytes.len(), out_path.display());
-    println!("请先执行 agentlink stop，然后用新文件替换当前可执行文件并重新启动（macOS/Linux 需 chmod +x）");
+    let release = crate::update::check(&cfg).await?;
+    println!("当前版本: v{} · 最新版本: v{}", release.current, release.latest);
+    if !release.available { println!("已是最新版本，无需更新"); return Ok(()); }
+    println!("正在自动更新，完成后将重启后台服务…");
+    crate::update::install(&cfg, &release).await?;
+    println!("[✓] 更新已安装，守护进程即将重启");
     Ok(())
 }

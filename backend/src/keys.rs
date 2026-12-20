@@ -1049,11 +1049,11 @@ async fn set_public_endpoint(
         }
         resolved = addrs;
     }
-    let (verified, message) = if proto == "udp" {
-        // UDP has no handshake; a datagram can be sent but inbound reachability cannot be confirmed automatically.
+    let (verified, message) = if proto == "udp" || proto == "both" {
+        // UDP has no handshake, so it cannot be used as proof of public reachability.
         let sock = tokio::net::UdpSocket::bind("0.0.0.0:0").await.map_err(|e| ApiError::internal(e.to_string()))?;
         let _ = sock.send_to(b"agentlink-probe", (host.as_str(), body.external_port)).await;
-        (true, "UDP 探测数据包已发送（UDP 无握手，入站可达性需结合业务确认）".to_string())
+        (false, "UDP 无法确认入站可达性，请配置并验证 TCP 端口映射后再开启中继".to_string())
     } else {
         let mut ok = false;
         for addr in resolved.iter().take(4) {

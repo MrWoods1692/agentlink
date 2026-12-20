@@ -57,6 +57,8 @@ pub async fn serve_panel(ctx: Arc<Ctx>, port: u16) -> Result<(), String> {
         .route("/api/panel/logs", get(api_logs))
         .route("/api/panel/diagnostics", get(api_diagnostics))
         .route("/api/panel/autostart", put(api_autostart))
+        .route("/api/panel/update", get(api_update_get).post(api_update_post))
+        .route("/api/panel/public-endpoint/verify", post(api_public_endpoint_verify))
         .route("/api/panel/rebind", post(api_rebind))
         .route("/api/panel/action/{action}", post(api_action))
         .with_state(ctx);
@@ -77,7 +79,7 @@ async fn panel_index(
     if !token_ok(&cfg, &headers, qtok) {
         return (
             StatusCode::UNAUTHORIZED,
-            Html("<html><body style='background:#0B0D12;color:#E5E7EB;font-family:sans-serif;padding:48px'><h2>AgentLink 本地管理面板</h2><p>需要访问令牌。请在终端运行 <code>agentlink panel --open</code> 打开。</p></body></html>"),
+        Html("<html><body style='background:#F5F5F7;color:#1D1D1F;font-family:system-ui,sans-serif;padding:48px'><h2>AgentLink 本地管理面板</h2><p>需要访问令牌。请在终端运行 <code>agentlink panel --open</code> 打开。</p></body></html>"),
         )
             .into_response();
     }
@@ -193,19 +195,11 @@ async fn api_network_get(State(ctx): State<Arc<Ctx>>, headers: HeaderMap) -> Res
 pub struct NetworkPut {
     pub net_mode: String,
     #[serde(default)]
-    pub proxy_url: String,
-    #[serde(default)]
-    pub bind_interface: String,
-    #[serde(default)]
     pub custom_public_host: String,
     #[serde(default)]
     pub custom_public_port: u16,
     #[serde(default)]
     pub custom_local_port: u16,
-    #[serde(default)]
-    pub custom_proto: String,
-    #[serde(default)]
-    pub public_endpoint_verified: bool,
 }
 
 async fn api_network_put(
@@ -217,21 +211,18 @@ async fn api_network_put(
     if !token_ok(&cfg_now, &headers, None) {
         return unauthorized();
     }
-    if !["direct", "system", "proxy", "custom"].contains(&body.net_mode.as_str()) {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "INVALID_NET_MODE", "message": "不支持的网络模式"}))).into_response();
-    }
-    if body.net_mode == "proxy" && body.proxy_url.trim().is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "PROXY_URL_REQUIRED", "message": "自定义代理模式需要填写代理地址"}))).into_response();
+    if body.net_mode != "direct" {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "INVALID_NET_MODE", "message": "当前版本固定使用本机直连，不再支持代理配置"}))).into_response();
     }
     let mode_label = body.net_mode.clone();
     let mut cfg = cfg_now.clone();
-    cfg.net_mode = body.net_mode;
-    cfg.proxy_url = body.proxy_url.trim().to_string();
-    cfg.bind_interface = body.bind_interface.trim().to_string();
+    cfg.net_mode = "direct".to_string();
+    cfg.proxy_url.clear();
+    cfg.bind_interface.clear();
     cfg.custom_public_host = body.custom_public_host.trim().to_string();
     cfg.custom_public_port = body.custom_public_port;
     cfg.custom_local_port = body.custom_local_port;
-    cfg.custom_proto = if body.custom_proto == "udp" || body.custom_proto == "both" { body.custom_proto } else { "tcp".to_string() };
+    cfg.custom_proto = "tcp".to_string();
     // Only the server verification endpoint may set this flag.
     if cfg.custom_public_host != cfg_now.custom_public_host || cfg.custom_public_port != cfg_now.custom_public_port
         || cfg.custom_local_port != cfg_now.custom_local_port || cfg.custom_proto != cfg_now.custom_proto {
@@ -243,6 +234,15 @@ async fn api_network_put(
     *ctx.cfg.write().await = cfg;
     crate::logs::system(&ctx.logs_dir, 100, json!({"event": "network_updated", "net_mode": mode_label}));
     Json(json!({"ok": true, "message": "网络设置已保存并热生效"})).into_response()
+}
+
+async fn api_public_endpoint_verify(State(ctx): State<Arc<Ctx>>, headers: HeaderMap) -> Response {
+    let mut cfg = ctx.snapshot().await;
+    if !token_ok(&cfg, &headers, None) { return unauthorized(); }
+    match crate::network::verify_endpoint(&mut cfg).await {
+        Ok(message) => { *ctx.cfg.write().await = cfg; Json(json!({"ok": true, "message": message})).into_response() }
+        Err(message) => { *ctx.cfg.write().await = cfg; (StatusCode::BAD_REQUEST, Json(json!({"error": "PUBLIC_ENDPOINT_UNVERIFIED", "message": message}))).into_response() }
+    }
 }
 
 async fn api_net_test(State(ctx): State<Arc<Ctx>>, headers: HeaderMap) -> Response {
@@ -345,6 +345,12 @@ async fn api_relay_put(
     if !body.limit_mbps.is_finite() || body.limit_mbps < 0.0 {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "INVALID_LIMIT", "message": "带宽上限不能为负数"}))).into_response();
     }
+    if body.enabled {
+        match crate::network::enable_relay(&mut cfg).await {
+            Ok(_) => {}
+            Err(message) => { *ctx.cfg.write().await = cfg; return (StatusCode::BAD_REQUEST, Json(json!({"error": "PUBLIC_ENDPOINT_UNVERIFIED", "message": message}))).into_response(); }
+        }
+    }
     cfg.relay_enabled = body.enabled;
     cfg.relay_limit_mbps = body.limit_mbps;
     cfg.relay_node_name = name;
@@ -356,7 +362,29 @@ async fn api_relay_put(
     }
     *ctx.cfg.write().await = cfg;
     crate::logs::system(&ctx.logs_dir, 100, json!({"event": "relay_config_updated", "enabled": body.enabled, "limit_mbps": body.limit_mbps}));
-    Json(json!({"ok": true, "message": "中继贡献配置已保存，将在数秒内生效"})).into_response()
+    Json(json!({"ok": true, "message": if body.enabled { "公网入口验证通过，中继贡献已开启" } else { "中继贡献已关闭" }})).into_response()
+}
+
+async fn api_update_get(State(ctx): State<Arc<Ctx>>, headers: HeaderMap) -> Response {
+    let cfg = ctx.snapshot().await;
+    if !token_ok(&cfg, &headers, None) { return unauthorized(); }
+    match crate::update::check(&cfg).await {
+        Ok(release) => Json(release.as_json()).into_response(),
+        Err(message) => (StatusCode::BAD_GATEWAY, Json(json!({"error": "UPDATE_CHECK_FAILED", "message": message}))).into_response(),
+    }
+}
+
+async fn api_update_post(State(ctx): State<Arc<Ctx>>, headers: HeaderMap) -> Response {
+    let cfg = ctx.snapshot().await;
+    if !token_ok(&cfg, &headers, None) { return unauthorized(); }
+    match crate::update::check(&cfg).await {
+        Ok(release) if release.available => match crate::update::install(&cfg, &release).await {
+            Ok(()) => Json(json!({"ok": true, "message": format!("已安装 v{}，服务即将自动重启", release.latest)})).into_response(),
+            Err(message) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "UPDATE_FAILED", "message": message}))).into_response(),
+        },
+        Ok(_) => Json(json!({"ok": true, "message": "当前已是最新版本"})).into_response(),
+        Err(message) => (StatusCode::BAD_GATEWAY, Json(json!({"error": "UPDATE_CHECK_FAILED", "message": message}))).into_response(),
+    }
 }
 
 async fn api_logs(

@@ -7,7 +7,7 @@
 #define MyAppURL "https://agentlink.mrcwoods.com"
 
 #ifndef AppVersion
-  #define AppVersion "1.0.3"
+  #define AppVersion "1.0.4"
 #endif
 #ifndef SourceExe
   #define SourceExe "..\target\x86_64-pc-windows-msvc\release\agentlink.exe"

@@ -180,31 +180,12 @@ pub fn collect_metrics(sys: &mut System, disks: &mut Disks) -> Value {
 }
 
 pub fn build_http_client(cfg: &Config) -> reqwest::Client {
-    let mut builder = reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
-        .user_agent(format!("AgentLinkCLI/{}", env!("CARGO_PKG_VERSION")));
-    let bypass = "localhost,127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16";
-    let mode = cfg.net_mode.as_str();
-    if mode == "direct" {
-        builder = builder.no_proxy();
-    } else if mode == "proxy" && !cfg.proxy_url.trim().is_empty() {
-        let mut url = cfg.proxy_url.trim().to_string();
-        if !url.contains("://") {
-            url = format!("http://{}", url);
-        }
-        if let Ok(proxy) = reqwest::Proxy::all(&url) {
-            let proxy = proxy.no_proxy(reqwest::NoProxy::from_string(bypass));
-            builder = builder.proxy(proxy);
-        }
-    } else if mode == "custom" {
-        if !cfg.bind_interface.trim().is_empty() {
-            if let Ok(ip) = cfg.bind_interface.trim().parse::<std::net::IpAddr>() {
-                builder = builder.local_address(ip);
-            }
-        }
-        builder = builder.no_proxy();
-    }
-    // "system" mode keeps reqwest default behaviour (reads HTTP_PROXY / HTTPS_PROXY / ALL_PROXY / NO_PROXY)
+        .user_agent(format!("AgentLinkCLI/{}", env!("CARGO_PKG_VERSION")))
+        // Direct network is a product invariant; never inherit OS/env proxy settings.
+        .no_proxy();
+    let _ = cfg;
     builder.build().unwrap_or_else(|_| reqwest::Client::new())
 }
 

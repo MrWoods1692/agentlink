@@ -908,11 +908,34 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .dashboard-footnote { color: var(--muted); font-size: 11px; line-height: 1.6; margin-top: 16px; }
 .dashboard-empty { padding: 40px 0; }
 
+.about-hero { padding: 100px 0 80px; }
+.about-hero-inner { display: grid; grid-template-columns: 1.4fr .6fr; gap: 60px; align-items: center; }
+.about-hero h1 { max-width: 700px; }
+.about-mark { position: relative; width: 200px; height: 200px; margin: auto; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 48px; background: var(--surface); box-shadow: var(--shadow-float); }
+.about-mark > span { width: 88px; height: 88px; display: grid; place-items: center; border-radius: 24px; background: var(--primary-soft); color: var(--primary); }
+.about-mark i { position: absolute; width: 12px; height: 12px; border: 3px solid var(--surface); border-radius: 50%; background: var(--primary); }
+.about-mark i:nth-child(2) { top: -6px; right: 34px; }.about-mark i:nth-child(3) { bottom: 26px; left: -6px; }.about-mark i:nth-child(4) { right: -6px; bottom: 40px; }
+.about-values .bento-card { padding: 26px; }
+.about-story-grid { display: grid; grid-template-columns: 1fr 1.2fr; gap: 56px; align-items: center; }
+.about-story-grid h2 { font-size: 30px; margin: 12px 0 18px; letter-spacing: -.025em; }
+.about-story-text { color: var(--text-soft); font-size: 16px; line-height: 1.9; }
+.about-links { display: flex; flex-direction: column; gap: 10px; }
+.about-links > a { display: flex; align-items: center; gap: 16px; color: var(--text); padding: 20px; margin: 0; }
+.about-links > a > svg:first-child { color: var(--primary); flex: none; }
+.about-links > a > svg:last-child { color: var(--muted); margin-left: auto; flex: none; }
+.about-links h3 { font-size: 14px; margin: 0 0 4px; }
+.about-links p { font-size: 12px; color: var(--muted); margin: 0; }
+
 @media (max-width: 1100px) {
   .dashboard-grid { grid-template-columns: 1fr 1fr; }
   .dashboard-span-2 { grid-column: 1 / -1; grid-row: 2; }
 }
 @media (max-width: 600px) {
+  .about-hero { padding: 60px 0 48px; }
+  .about-hero-inner, .about-story-grid { grid-template-columns: 1fr; gap: 32px; }
+  .about-mark { width: 130px; height: 130px; border-radius: 32px; }
+  .about-mark > span { width: 64px; height: 64px; border-radius: 18px; }
+  .about-mark > span svg { width: 32px; height: 32px; }
   .dashboard-grid { grid-template-columns: 1fr; gap: 12px; }
   .dashboard-span-2 { grid-column: auto; grid-row: auto; }
   .resource-gauges { grid-template-columns: 1fr; gap: 10px; margin: 12px 0; }

@@ -29,6 +29,8 @@
         await AL.renderRelayPage(root);
       } else if (p0 === 'download') {
         await AL.renderDownload(root);
+      } else if (p0 === 'about') {
+        await AL.renderAbout(root);
       } else if (p0 === 'legal') {
         await AL.renderLegal(root, parts[1] || 'terms');
       } else if (p0 === 'login') {

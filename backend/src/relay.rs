@@ -162,6 +162,17 @@ async fn relay_heartbeat(
     if body.enabled && !allow_relay {
         return Err(ApiError::forbidden("RELAY_NOT_ALLOWED", "当前用户类型不允许开启中继贡献"));
     }
+    if body.enabled {
+        let verified: i64 = sqlx::query_scalar("SELECT public_endpoint_verified FROM devices WHERE id = ? AND custom_public_host != '' AND custom_public_port > 0")
+            .bind(&device_id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .unwrap_or(0);
+        if verified == 0 {
+            return Err(ApiError::bad_request("PUBLIC_ENDPOINT_REQUIRED", "中继贡献需要已通过服务端探测的公网 TCP 入口，请先在客户端配置并验证端口映射"));
+        }
+    }
     let existing = sqlx::query("SELECT id FROM relay_nodes WHERE device_id = ?")
         .bind(&device_id)
         .fetch_optional(&state.pool)

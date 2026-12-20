@@ -151,6 +151,9 @@ pub fn load_config() -> Config {
                 if cfg.local_panel_token.is_empty() {
                     cfg.local_panel_token = random_hex(24);
                 }
+                cfg.net_mode = "direct".to_string();
+                cfg.proxy_url.clear();
+                cfg.bind_interface.clear();
                 cfg
             }
             Err(e) => {

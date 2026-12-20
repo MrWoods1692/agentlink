@@ -919,7 +919,7 @@ async fn list_pages(State(state): State<AppState>, user: AuthUser) -> ApiResult<
         .unwrap_or_default();
     let mut pages = Map::new();
     let mut all_slugs = slugs.clone();
-    for extra in ["home", "download", "relay", "auth", "legal"] {
+    for extra in ["home", "download", "relay", "about", "auth", "legal"] {
         if !all_slugs.iter().any(|s| s == extra) {
             all_slugs.push(extra.to_string());
         }
