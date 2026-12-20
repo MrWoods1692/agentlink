@@ -186,6 +186,87 @@
     }
   };
 
+  AL.enhanceHome = function (root) {
+    const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+    // Reveal sections and cards as they scroll into view.
+    const revealEls = root.querySelectorAll('[data-reveal]');
+    if (!reduce && 'IntersectionObserver' in window) {
+      revealEls.forEach((el) => el.classList.add('lp-reveal'));
+      const io = new IntersectionObserver((entries) => {
+        entries.forEach((en) => {
+          if (en.isIntersecting) { en.target.classList.add('lp-in'); io.unobserve(en.target); }
+        });
+      }, { rootMargin: '0px 0px -6% 0px', threshold: 0.06 });
+      revealEls.forEach((el) => io.observe(el));
+      AL.registerCleanup(() => io.disconnect());
+    }
+
+    // Count-up statistics using the API numbers attached to each cell.
+    const fmt = [
+      (n) => AL.fmtNum(Math.round(n)) + '<span class="unit">人</span>',
+      (n) => AL.fmtNum(Math.round(n)) + '<span class="unit">台</span>',
+      (n) => AL.fmtNum(Math.round(n)) + '<span class="unit">个</span>',
+      (n) => Number(n).toFixed(1) + '<span class="unit">Mbps</span>',
+    ];
+    let raf = 0;
+    root.querySelectorAll('.lp-count').forEach((el) => {
+      const target = Number(el.dataset.count || 0);
+      const format = fmt[Number(el.dataset.fmt || 0)];
+      if (reduce || !format || target <= 0 || !('IntersectionObserver' in window)) return;
+      let started = false;
+      const run = () => {
+        if (started) return;
+        started = true;
+        const t0 = performance.now(), dur = 1100;
+        const step = (now) => {
+          const p = Math.min(1, (now - t0) / dur);
+          const eased = 1 - Math.pow(1 - p, 3);
+          el.innerHTML = format(target * eased);
+          if (p < 1) raf = requestAnimationFrame(step);
+        };
+        raf = requestAnimationFrame(step);
+      };
+      const co = new IntersectionObserver((ents) => ents.forEach((en) => {
+        if (en.isIntersecting) { run(); co.disconnect(); }
+      }), { threshold: 0.35 });
+      co.observe(el);
+      AL.registerCleanup(() => co.disconnect());
+    });
+    AL.registerCleanup(() => { if (raf) cancelAnimationFrame(raf); });
+
+    const finePointer = !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+    if (reduce || !finePointer) return;
+
+    // Pointer-follow spotlight + gentle 3D tilt on the hero visual.
+    const hero = root.querySelector('.lp-hero');
+    const card = root.querySelector('.lp-visual-card');
+    if (hero && card) {
+      const onMove = (e) => {
+        const r = hero.getBoundingClientRect();
+        hero.style.setProperty('--mx', (((e.clientX - r.left) / r.width) * 100).toFixed(2) + '%');
+        hero.style.setProperty('--my', (((e.clientY - r.top) / r.height) * 100).toFixed(2) + '%');
+        const cr = card.getBoundingClientRect();
+        const dx = (e.clientX - (cr.left + cr.width / 2)) / cr.width;
+        const dy = (e.clientY - (cr.top + cr.height / 2)) / cr.height;
+        card.style.transform = `perspective(1200px) rotateX(${(-dy * 4).toFixed(2)}deg) rotateY(${(dx * 5).toFixed(2)}deg)`;
+      };
+      const onLeave = () => { card.style.transform = ''; };
+      hero.addEventListener('mousemove', onMove);
+      hero.addEventListener('mouseleave', onLeave);
+      AL.registerCleanup(() => { hero.removeEventListener('mousemove', onMove); hero.removeEventListener('mouseleave', onLeave); });
+    }
+
+    // Hover spotlight on cards.
+    root.querySelectorAll('.lp-bento-card, .lp-quick-card, .lp-routing-card').forEach((c) => {
+      c.addEventListener('pointermove', (e) => {
+        const r = c.getBoundingClientRect();
+        c.style.setProperty('--cx', (((e.clientX - r.left) / r.width) * 100).toFixed(1) + '%');
+        c.style.setProperty('--cy', (((e.clientY - r.top) / r.height) * 100).toFixed(1) + '%');
+      });
+    });
+  };
+
   AL.renderHome = async function (root) {
     let site, page, anns, stats;
     try {
@@ -212,18 +293,27 @@
     const parts = title.split('，');
     const titleHtml = parts.length > 1 ? `${AL.esc(parts[0])}，<span class="grad">${AL.esc(parts.slice(1).join('，'))}</span>` : `<span class="grad">${AL.esc(title)}</span>`;
     const statDefs = hero.stats || ['全站注册用户', '在线设备', '社区中继节点', '中继实时带宽'];
-    const statVals = [
-      AL.fmtNum(stats.total_users) + '<span class="unit">人</span>',
-      AL.fmtNum(stats.online_devices) + '<span class="unit">台</span>',
-      AL.fmtNum(stats.community_relays) + '<span class="unit">个</span>',
-      Number(stats.relay_bandwidth_mbps || 0).toFixed(1) + '<span class="unit">Mbps</span>',
+    const statRaw = [Number(stats.total_users || 0), Number(stats.online_devices || 0), Number(stats.community_relays || 0), Number(stats.relay_bandwidth_mbps || 0)];
+    const statFmt = [
+      (n) => AL.fmtNum(Math.round(n)) + '<span class="unit">人</span>',
+      (n) => AL.fmtNum(Math.round(n)) + '<span class="unit">台</span>',
+      (n) => AL.fmtNum(Math.round(n)) + '<span class="unit">个</span>',
+      (n) => Number(n).toFixed(1) + '<span class="unit">Mbps</span>',
     ];
+    const statVals = statFmt.map((f, i) => f(statRaw[i]));
 
+    const particles = [[6,22,10,-1],[14,68,13,-4],[22,36,11,-2],[31,78,14,-6],[39,14,12,-3],[47,58,10,-1],[55,28,13,-5],[62,72,11,-2],[70,18,14,-4],[78,62,12,-1],[85,34,10,-3],[92,76,13,-5],[9,86,12,-2],[58,90,11,-4]];
+    const particleHtml = particles.map(([x, y, d, dl]) => `<i style="--x:${x}%;--y:${y}%;--d:${d}s;--delay:${dl}s"></i>`).join('');
+    const marqueeItems = [['terminal', 'CLI 远程执行'], ['layers', 'MCP 工具接入'], ['shield', '访问控制 ACL'], ['lock', '端到端加密'], ['globe', '分布式中继'], ['activity', '实时设备遥测'], ['sparkles', 'Agent Skill'], ['file', '使用文档'], ['download', 'Windows · macOS · Linux']];
+    const marqueeGroup = `<div class="lp-marquee-group">${marqueeItems.map(([ic, label]) => `<span class="lp-marquee-item">${AL.icon(ic, 15)}${label}</span><i class="lp-marquee-dot"></i>`).join('')}</div>`;
     root.innerHTML = `
       ${banner ? `<div class="ann-banner"><span class="ann-tag">公告</span><a href="#/console/announcements" style="color:inherit">${AL.esc(banner.title)}</a><button class="ann-close" onclick="this.parentElement.remove()" aria-label="关闭公告">×</button></div>` : ''}
       ${AL.header('')}
       <main class="landing">
         <section class="hero lp-hero">
+          <div class="lp-hero-aurora" aria-hidden="true"></div>
+          <div class="lp-hero-gridlines" aria-hidden="true"></div>
+          <div class="lp-hero-particles" aria-hidden="true">${particleHtml}</div>
           <div class="lp-hero-orborbit" aria-hidden="true"></div>
           <div class="container hero-grid">
             <div class="lp-hero-copy">
@@ -241,7 +331,7 @@
                 <a href="#/docs/api">${AL.icon('terminal', 14)} 调用 API</a>
               </div>
               <div class="stat-strip">
-                ${statDefs.map((l, i) => `<div class="stat-cell"><div class="val">${statVals[i] || '—'}</div><div class="lbl">${AL.esc(l)}</div></div>`).join('')}
+                ${statDefs.map((l, i) => `<div class="stat-cell"><div class="val lp-count" data-count="${statRaw[i] ?? 0}" data-fmt="${i}">${statVals[i] || '—'}</div><div class="lbl">${AL.esc(l)}</div></div>`).join('')}
               </div>
             </div>
             <div class="hero-visual">
@@ -259,10 +349,12 @@
           </div>
         </section>
 
+        <section class="lp-marquee" aria-hidden="true"><div class="lp-marquee-track">${marqueeGroup}${marqueeGroup}</div></section>
+
         <section class="section lp-section lp-features" id="features"><div class="container">
-          <div class="section-head lp-section-head"><div class="eyebrow">CORE CAPABILITIES</div><h2>${AL.esc(bento.title || '')}</h2><p>${AL.esc(bento.subtitle || '')}</p></div>
+          <div class="section-head lp-section-head" data-reveal><div class="eyebrow">CORE CAPABILITIES</div><h2>${AL.esc(bento.title || '')}</h2><p>${AL.esc(bento.subtitle || '')}</p></div>
           <div class="bento">
-            ${(bento.items || []).map((it, i) => `<div class="bento-card lp-bento-card" style="--ac:${accents[it.accent] || 'var(--accent)'}">
+            ${(bento.items || []).map((it, i) => `<div class="bento-card lp-bento-card" data-reveal style="--ac:${accents[it.accent] || 'var(--accent)'};--rd:${i * 70}ms">
               <div class="bento-icon">${AL.icon(iconMap[it.icon] || 'sparkles', 20)}</div>
               <h3>${AL.esc(it.title)}</h3><p>${AL.esc(it.desc)}</p>
               <span class="bento-tag">${['zero-config', 'full-shell', 'ed25519 + x25519', 'local-first', '2s live', 'e2ee relay'][i] || 'agentlink'}</span>
@@ -271,29 +363,29 @@
         </div></section>
 
         <section class="section lp-section lp-quickstart" id="start"><div class="container">
-          <div class="section-head lp-section-head"><div class="eyebrow">QUICK START</div><h2>三步，让 AI 连接到你的设备</h2><p>从下载客户端到在 AI 助手中调用远程设备，只需要几分钟。</p></div>
+          <div class="section-head lp-section-head" data-reveal><div class="eyebrow">QUICK START</div><h2>三步，让 AI 连接到你的设备</h2><p>从下载客户端到在 AI 助手中调用远程设备，只需要几分钟。</p></div>
           <div class="lp-quick-grid">
-            <a class="lp-quick-card" href="#/docs/quickstart"><span class="lp-quick-no">01</span><span class="lp-quick-icon">${AL.icon('download', 20)}</span><h3>下载并绑定设备</h3><p>选择对应系统的客户端，运行安装向导完成绑定与开机自启。</p><span class="lp-quick-more">查看安装指南 ${AL.icon('chevron', 14)}</span></a>
-            <a class="lp-quick-card" href="#/docs/mcp"><span class="lp-quick-no">02</span><span class="lp-quick-icon">${AL.icon('layers', 20)}</span><h3>接入 MCP 或 API</h3><p>用 MCP 配置把远程设备变成工具，或在代码里调用 HTTP API。</p><span class="lp-quick-more">查看 MCP 文档 ${AL.icon('chevron', 14)}</span></a>
-            <a class="lp-quick-card" href="#/docs/skill"><span class="lp-quick-no">03</span><span class="lp-quick-icon">${AL.icon('sparkles', 20)}</span><h3>安装 Agent Skill</h3><p>下载 SKILL.md，让 AI 助手遵循统一的安全与执行准则。</p><span class="lp-quick-more">下载 Skill ${AL.icon('chevron', 14)}</span></a>
+            <a class="lp-quick-card" href="#/docs/quickstart" data-reveal style="--rd:0ms"><span class="lp-quick-no">01</span><span class="lp-quick-icon">${AL.icon('download', 20)}</span><h3>下载并绑定设备</h3><p>选择对应系统的客户端，运行安装向导完成绑定与开机自启。</p><span class="lp-quick-more">查看安装指南 ${AL.icon('chevron', 14)}</span></a>
+            <a class="lp-quick-card" href="#/docs/mcp" data-reveal style="--rd:90ms"><span class="lp-quick-no">02</span><span class="lp-quick-icon">${AL.icon('layers', 20)}</span><h3>接入 MCP 或 API</h3><p>用 MCP 配置把远程设备变成工具，或在代码里调用 HTTP API。</p><span class="lp-quick-more">查看 MCP 文档 ${AL.icon('chevron', 14)}</span></a>
+            <a class="lp-quick-card" href="#/docs/skill" data-reveal style="--rd:180ms"><span class="lp-quick-no">03</span><span class="lp-quick-icon">${AL.icon('sparkles', 20)}</span><h3>安装 Agent Skill</h3><p>下载 SKILL.md，让 AI 助手遵循统一的安全与执行准则。</p><span class="lp-quick-more">下载 Skill ${AL.icon('chevron', 14)}</span></a>
           </div>
         </div></section>
 
         <section class="section lp-section lp-routing" id="routing"><div class="container">
-          <div class="section-head lp-section-head"><div class="eyebrow">SMART ROUTING</div><h2>${AL.esc(routing.title || '')}</h2><p>${AL.esc(routing.subtitle || '')}</p></div>
+          <div class="section-head lp-section-head" data-reveal><div class="eyebrow">SMART ROUTING</div><h2>${AL.esc(routing.title || '')}</h2><p>${AL.esc(routing.subtitle || '')}</p></div>
           <div class="routing-steps lp-routing-steps">
-            ${(routing.steps || []).map((s, i) => `<div class="routing-card lp-routing-card" data-route-card="${i}">
+            ${(routing.steps || []).map((s, i) => `<div class="routing-card lp-routing-card" data-route-card="${i}" data-reveal style="--rd:${i * 70}ms">
               <div class="lp-route-head"><div class="step-no">STEP 0${i + 1}</div><span class="rc-lat">${AL.icon('clock', 12)} ${AL.esc(s.latency)}</span></div><h3>${AL.esc(s.title)}</h3><p>${AL.esc(s.desc)}</p>
             </div>`).join('')}
           </div>
         </div></section>
 
         <section class="section lp-section lp-relay" id="relay"><div class="container">
-          <div class="section-head lp-section-head"><div class="eyebrow">COMMUNITY RELAY NETWORK</div><h2>分布式中继网络 · 全球节点地图</h2><p>公网节点自愿贡献闲置带宽，中继零知识转发密文；贡献值排行榜实时激励。</p></div>
-          <div class="lp-map-panel" id="home-relay-map"></div>
+          <div class="section-head lp-section-head" data-reveal><div class="eyebrow">COMMUNITY RELAY NETWORK</div><h2>分布式中继网络 · 全球节点地图</h2><p>公网节点自愿贡献闲置带宽，中继零知识转发密文；贡献值排行榜实时激励。</p></div>
+          <div class="lp-map-panel" id="home-relay-map" data-reveal></div>
           <div class="relay-bottom-grid lp-relay-grid">
-            <div class="card lp-panel"><div class="section-title">贡献值排行榜</div><div id="home-leaderboard"></div></div>
-            <div class="card lp-panel">
+            <div class="card lp-panel" data-reveal style="--rd:60ms"><div class="section-title">贡献值排行榜</div><div id="home-leaderboard"></div></div>
+            <div class="card lp-panel" data-reveal style="--rd:140ms">
               <div class="section-title">成为社区中继节点</div>
               <div class="row gap-12 mb-16" style="align-items:flex-start"><div class="bento-icon" style="--ac:var(--text);margin:0">${AL.icon('router', 20)}</div><div><div style="font-weight:600">把闲置公网带宽变成社区基础设施</div><div class="muted" style="font-size:12.5px">在本地面板或 CLI 中一键开启，随时可限速或关闭。</div></div></div>
               <ol class="soft" style="font-size:13px;padding-left:18px;margin:0 0 16px;line-height:1.9">
@@ -310,8 +402,8 @@
         <section class="section lp-section lp-pricing" id="pricing"><div class="container">
           <div class="lp-pricing-grid">
             <div class="lp-pricing-main">
-              <div class="section-head lp-section-head"><div class="eyebrow">PRICING</div><h2>${AL.esc(pricing.title || '简单透明的定价')}</h2><p>${AL.esc(pricing.subtitle || '')}</p></div>
-              <div class="pricing-card lp-price-card">
+              <div class="section-head lp-section-head" data-reveal><div class="eyebrow">PRICING</div><h2>${AL.esc(pricing.title || '简单透明的定价')}</h2><p>${AL.esc(pricing.subtitle || '')}</p></div>
+              <div class="pricing-card lp-price-card" data-reveal>
                 <div class="pricing-top">
                   <div><div class="lp-plan-name">AgentLink · 全功能版</div><div class="price-big">${AL.esc(pricing.price || '¥0')}</div></div>
                   <div class="price-note">${AL.esc(pricing.price_note || '全部功能免费 · 不限设备数量')}</div>
@@ -324,13 +416,13 @@
               </div>
             </div>
             <div class="lp-faq-col">
-              <div class="section-head lp-section-head"><div class="eyebrow">FAQ</div><h2>${AL.esc(faq.title || '常见问题')}</h2></div>
-              <div class="faq-list">${(faq.items || []).map((f) => `<div class="faq-item lp-faq-item"><button class="faq-q" aria-expanded="false"><span>${AL.esc(f.q)}</span><span class="plus">${AL.icon('plus', 16)}</span></button><div class="faq-a">${AL.esc(f.a)}</div></div>`).join('')}</div>
+              <div class="section-head lp-section-head" data-reveal><div class="eyebrow">FAQ</div><h2>${AL.esc(faq.title || '常见问题')}</h2></div>
+              <div class="faq-list">${(faq.items || []).map((f, i) => `<div class="faq-item lp-faq-item" data-reveal style="--rd:${i * 50}ms"><button class="faq-q" aria-expanded="false"><span>${AL.esc(f.q)}</span><span class="plus">${AL.icon('plus', 16)}</span></button><div class="faq-a">${AL.esc(f.a)}</div></div>`).join('')}</div>
             </div>
           </div>
         </div></section>
 
-        <section class="container lp-cta-wrap"><div class="lp-cta-band">
+        <section class="container lp-cta-wrap"><div class="lp-cta-band" data-reveal>
           <div><h2>准备好把设备交给 AI 了吗？</h2><p>免费创建账号，下载客户端，几分钟内完成第一次远程调用。</p></div>
           <div class="row gap-12 wrap"><a class="btn btn-primary btn-lg" href="#/register">${AL.icon('zap', 16)} 免费开始</a><a class="btn lp-btn-secondary btn-lg" href="#/docs/quickstart">阅读使用文档</a></div>
         </div></section>
@@ -339,6 +431,7 @@
 
     AL.bindCommon(root);
     AL.startHeroAnimation(root);
+    AL.enhanceHome(root);
 
     // Route cards cycling highlight
     const routeCards = root.querySelectorAll('[data-route-card]');
