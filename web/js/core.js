@@ -58,6 +58,9 @@
       layers: '<path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/><path d="m3 17 9 5 9-5"/>',
       router: '<rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 16.5h.01M10.5 16.5h.01"/><path d="M12 13V8"/><path d="M8.5 6.5a5 5 0 0 1 7 0"/>',
       chevron: '<path d="m9 5 7 7-7 7"/>',
+      windows: '<path d="m3 5 8-1v8H3zm10-1 8-1v9h-8zM3 14h8v8l-8-1zm10 0h8v9l-8-1z"/>',
+      apple: '<path d="M15.5 7.5c-2 0-2.7 1-4 1s-2.2-1-4-1C4 7.5 2 11 4.5 15.5c1.3 2.5 2.2 5 4 5 1.4 0 1.8-.9 3.5-.9s2.1.9 3.5.9c1.7 0 2.9-2.5 4-5-3.4-1.4-3.4-6.2 0-7.3-.9-1.5-2.3-2.7-4-2.7z"/><path d="M14.5 2c.2 2-1.3 3.7-3.5 4 0-2 1.5-3.7 3.5-4z"/>',
+      linux: '<path d="M8.5 9C7 11 6.5 13 7 15l-3 4c-1 2 2 2.5 4 2h8c2 .5 5 0 4-2l-3-4c.5-2 0-4-1.5-6z"/><path d="M8.5 10C6 7 7.5 2 12 2s6 5 3.5 8"/><circle cx="10" cy="7" r=".5" fill="currentColor"/><circle cx="14" cy="7" r=".5" fill="currentColor"/><path d="m11 9 1 1 1-1M9 16h6"/>',
     };
     const p = paths[name] || paths.sparkles;
     return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -66,6 +69,61 @@
   AL.brandMark = function () {
     return `<img class="brand-mark" src="/assets/logo.svg" width="28" height="28" alt="AgentLink Logo">`;
   };
+
+  AL.osIcon = function (device, size) {
+    const info = typeof device === 'string' ? device : (device && device.os_info) || (device && device.device_type) || '';
+    const os = /windows|win32|win64|桌面/i.test(info) ? 'windows' : /mac|darwin|ios|iphone|ipad/i.test(info) ? 'apple' : 'linux';
+    return `<span class="os-icon os-${os}" title="${AL.esc(info || '设备系统')}">${AL.icon(os, size || 18)}</span>`;
+  };
+
+  // Native selects remain the form model; this adds mouse, touch and keyboard UI.
+  AL.enhanceSelects = function (root) {
+    (root || document).querySelectorAll('select.select:not([data-enhanced])').forEach((select) => {
+      select.dataset.enhanced = 'true';
+      const wrap = document.createElement('div'); wrap.className = 'al-select';
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'al-select-trigger';
+      const menu = document.createElement('div'); menu.className = 'al-select-menu'; menu.setAttribute('role', 'listbox'); menu.hidden = true;
+      const menuId = `al-select-${AL.enhanceSelects.nextId = (AL.enhanceSelects.nextId || 0) + 1}`;
+      menu.id = menuId;
+      button.setAttribute('aria-controls', menuId);
+      button.setAttribute('aria-haspopup', 'listbox');
+      select.parentNode.insertBefore(wrap, select); wrap.append(select, button, menu);
+      const close = () => { menu.hidden = true; wrap.classList.remove('open'); button.setAttribute('aria-expanded', 'false'); };
+      const sync = () => {
+        const option = select.options[select.selectedIndex];
+        button.innerHTML = `<span>${AL.esc(option ? option.text : '请选择')}</span>${AL.icon('chevron', 14)}`;
+        button.disabled = select.disabled;
+        menu.innerHTML = Array.from(select.options).map((o, i) => `<button type="button" role="option" data-index="${i}" aria-selected="${o.selected}" ${o.disabled ? 'disabled' : ''}>${AL.esc(o.text)}${AL.icon('check', 14)}</button>`).join('');
+      };
+      button.setAttribute('aria-expanded', 'false'); button.setAttribute('aria-label', select.getAttribute('aria-label') || '选择选项');
+      button.addEventListener('click', () => {
+        if (button.disabled) return;
+        document.querySelectorAll('.al-select.open').forEach((el) => { if (el !== wrap) { el.classList.remove('open'); el.querySelector('.al-select-menu').hidden = true; } });
+        menu.hidden = !menu.hidden; wrap.classList.toggle('open', !menu.hidden); button.setAttribute('aria-expanded', String(!menu.hidden));
+        if (!menu.hidden) (menu.querySelector('[aria-selected="true"]') || menu.querySelector('button')).focus();
+      });
+      menu.addEventListener('click', (e) => {
+        const item = e.target.closest('[data-index]'); if (!item) return;
+        select.selectedIndex = Number(item.dataset.index); select.dispatchEvent(new Event('change', { bubbles: true })); sync(); close(); button.focus();
+      });
+      button.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); button.click(); } });
+      menu.addEventListener('keydown', (e) => {
+        const items = Array.from(menu.querySelectorAll('button:not(:disabled)'));
+        const i = items.indexOf(document.activeElement);
+        if (e.key === 'Escape') { e.preventDefault(); close(); button.focus(); }
+        if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && items.length) { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
+        if (e.key === 'Tab') close();
+      });
+      select.addEventListener('change', sync);
+      new MutationObserver(sync).observe(select, { attributes: true, childList: true, subtree: true });
+      sync();
+    });
+  };
+  document.addEventListener('click', (e) => {
+    document.querySelectorAll('.al-select.open').forEach((el) => {
+      if (!el.contains(e.target)) { el.classList.remove('open'); el.querySelector('.al-select-menu').hidden = true; el.querySelector('button').setAttribute('aria-expanded', 'false'); }
+    });
+  });
 
   AL.theme = {
     modes: ['light', 'dark', 'system'],
@@ -129,6 +187,7 @@
     });
     root.appendChild(overlay);
     overlay.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => overlay.remove()));
+    AL.enhanceSelects(overlay);
     if (opts.onMount) opts.onMount(overlay);
     return overlay;
   };

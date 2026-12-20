@@ -58,8 +58,7 @@
     return `<header class="site-header"><div class="container header-inner">
       <a class="brand" href="#/">${AL.brandMark()}<span>${name}</span></a>
       <nav class="nav-links" id="nav-links">${links.map(([h, l]) => `<a href="#/${h}" class="${active === h ? 'active' : ''}">${l}</a>`).join('')}
-        <a href="#/legal/terms">文档</a>
-        <a href="#/relay" data-scroll="leaderboard">排行榜</a>
+                <details class="nav-dropdown"><summary>更多 ${AL.icon('chevron', 12)}</summary><div><a href="#/legal/terms">使用文档 ${AL.icon('external', 13)}</a><a href="#/relay" data-scroll="leaderboard">贡献排行榜 ${AL.icon('chevron', 13)}</a></div></details>
       </nav>
       <div class="header-actions">
         ${AL.theme.buttonHtml()}
@@ -93,13 +92,19 @@
     root.querySelectorAll('[data-theme-toggle]').forEach((b) => b.addEventListener('click', () => AL.theme.toggle()));
     const menu = root.querySelector('#mobile-menu-btn');
     const nav = root.querySelector('#nav-links');
-    if (menu && nav) menu.addEventListener('click', () => nav.classList.toggle('open'));
+    if (menu && nav) {
+      menu.setAttribute('aria-expanded', 'false');
+      menu.addEventListener('click', () => { const open = nav.classList.toggle('open'); menu.setAttribute('aria-expanded', String(open)); });
+      nav.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => { nav.classList.remove('open'); menu.setAttribute('aria-expanded', 'false'); }));
+      nav.querySelectorAll('details').forEach((d) => d.addEventListener('toggle', () => { if (d.open) nav.querySelectorAll('details').forEach((other) => { if (other !== d) other.open = false; }); }));
+    }
     root.querySelectorAll('[data-copy]').forEach((b) =>
       b.addEventListener('click', () => AL.copy(b.dataset.copy, b.dataset.copyMsg || '已复制'))
     );
     root.querySelectorAll('.faq-q').forEach((b) =>
       b.addEventListener('click', () => b.closest('.faq-item').classList.toggle('open'))
     );
+    AL.enhanceSelects(root);
   };
 
   AL.clearTimers = function () {
@@ -388,12 +393,12 @@
     const links = site.download_links || {};
     const mirrors = Array.isArray(links.mirrors) ? links.mirrors.filter((m) => m && m.url) : [];
     const platforms = [
-      ['windows_x64', 'Windows x64', 'desktop', links.windows_installer_x64 || links.windows_x64, links.windows_x64, '可视化安装向导 · 安装中配置 Key'],
-      ['windows_arm64', 'Windows arm64', 'desktop', links.windows_installer_arm64 || links.windows_arm64, links.windows_arm64, '可视化安装向导 · 安装中配置 Key'],
-      ['macos_arm64', 'macOS Apple Silicon', 'laptop', links.macos_arm64, '', '单二进制'],
-      ['macos_intel', 'macOS Intel', 'laptop', links.macos_intel, '', '单二进制'],
-      ['linux_x64', 'Linux x86_64', 'server', links.linux_x64, '', '单二进制'],
-      ['linux_arm64', 'Linux aarch64', 'server', links.linux_arm64, '', '单二进制'],
+      ['windows_x64', 'Windows x64', 'windows', links.windows_installer_x64 || links.windows_x64, links.windows_x64, '可视化安装向导 · 安装中配置 Key'],
+      ['windows_arm64', 'Windows arm64', 'windows', links.windows_installer_arm64 || links.windows_arm64, links.windows_arm64, '可视化安装向导 · 安装中配置 Key'],
+      ['macos_arm64', 'macOS Apple Silicon', 'apple', links.macos_arm64, '', '单二进制'],
+      ['macos_intel', 'macOS Intel', 'apple', links.macos_intel, '', '单二进制'],
+      ['linux_x64', 'Linux x86_64', 'linux', links.linux_x64, '', '单二进制'],
+      ['linux_arm64', 'Linux aarch64', 'linux', links.linux_arm64, '', '单二进制'],
     ];
     root.innerHTML = `
       ${AL.header('download')}

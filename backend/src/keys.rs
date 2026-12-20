@@ -194,7 +194,7 @@ async fn list_keys(State(state): State<AppState>, user: AuthUser) -> ApiResult<J
 }
 
 async fn owned_key(pool: &SqlitePool, key_id: &str, user_id: &str) -> ApiResult<sqlx::sqlite::SqliteRow> {
-    let row = sqlx::query("SELECT id, remark, status FROM device_keys WHERE id = ? AND user_id = ?")
+    let row = sqlx::query("SELECT id, remark, status, acl_mode FROM device_keys WHERE id = ? AND user_id = ?")
         .bind(key_id)
         .bind(user_id)
         .fetch_optional(pool)
@@ -930,6 +930,37 @@ async fn device_overview(
         "admin_contact_email": crate::util::admin_contact_email(&state.pool).await,
         "server_time": now(),
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::owned_key;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    #[tokio::test]
+    async fn owned_key_includes_acl_mode_for_acl_read() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE device_keys (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, remark TEXT, status TEXT NOT NULL, acl_mode TEXT NOT NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO device_keys VALUES (?, ?, ?, ?, ?)")
+            .bind("key_test")
+            .bind("user_test")
+            .bind("test key")
+            .bind("unbound")
+            .bind("allow_list")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let key = owned_key(&pool, "key_test", "user_test").await.unwrap();
+        let mode: String = sqlx::Row::get(&key, "acl_mode");
+        assert_eq!(mode, "allow_list");
+    }
 }
 
 fn ip_is_blocked(ip: std::net::IpAddr) -> bool {

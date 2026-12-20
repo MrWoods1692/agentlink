@@ -81,6 +81,7 @@
     } catch (e) {
       body.innerHTML = `<div class="alert alert-error">${AL.esc(e.message)}</div>`;
     }
+    AL.enhanceSelects(body);
   };
 
   // ---------------------------------------------------------------------------
@@ -266,7 +267,7 @@
       </tbody></table></div>
       <div class="section-title">近期安全事件</div>
       <div style="max-height:180px;overflow-y:auto">${(d.events || []).map((e) => `<div class="row gap-8" style="font-size:11.5px;padding:5px 0;border-bottom:1px solid var(--border)"><span class="mono muted">${AL.fmtTime(e.created_at)}</span><span class="badge badge-gray mono" style="font-size:10px">${AL.esc(e.action)}</span><span class="muted grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${AL.esc(JSON.stringify(e.detail))}</span></div>`).join('') || '<span class="muted">暂无事件</span>'}</div>`,
-      { xwide: true }
+      { xwide: true, cls: 'detail-drawer' }
     );
     const reloadAll = async () => { ov.remove(); if (onChanged) onChanged(); };
     ov.querySelector('#ud-type-save').addEventListener('click', async () => {
@@ -987,9 +988,16 @@
           <td><span class="badge badge-gray mono" style="font-size:11px">${AL.esc(l.action)}</span></td>
           <td class="mono muted" style="font-size:11px">${AL.esc((l.target_type || '') + (l.target_id ? ':' + l.target_id : ''))}</td>
           <td class="mono muted" style="font-size:11px">${AL.esc(l.ip || '-')}</td>
-          <td><div class="log-json">${AL.esc(JSON.stringify(l.detail || {}))}</div></td>
+          <td><button class="btn btn-sm" data-audit-detail="${AL.esc(l.id)}">查看详情</button></td>
         </tr>`).join('') || '<tr><td colspan="6" class="muted center" style="padding:36px">暂无审计记录</td></tr>'}</tbody>
       </table></div><div class="pagination"><span>显示 ${(data.logs || []).length} / 共 ${data.total} 条</span></div>`;
+      box.querySelectorAll('[data-audit-detail]').forEach((b) => b.addEventListener('click', () => {
+        const log = (data.logs || []).find((item) => String(item.id) === b.dataset.auditDetail);
+        if (!log) return;
+        const detail = log.detail && typeof log.detail === 'object' ? log.detail : {};
+        const rows = Object.keys(detail).map((key) => `<div class="detail-field"><span>${AL.esc(key)}</span><code>${AL.esc(typeof detail[key] === 'object' ? JSON.stringify(detail[key], null, 2) : String(detail[key]))}</code></div>`).join('');
+        AL.modal(`<div class="modal-head"><div><h3>日志详情</h3><div class="muted">${AL.esc(log.action)} · ${AL.fmtTime(log.created_at)}</div></div><button class="modal-close" data-close>×</button></div><div class="detail-fields">${rows || '<div class="empty-state">此条日志没有附加字段</div>'}</div>`, { cls: 'detail-drawer' });
+      }));
     };
     body.querySelector('#audit-go').addEventListener('click', load);
     body.querySelector('#audit-filter').addEventListener('keydown', (e) => { if (e.key === 'Enter') load(); });

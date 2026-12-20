@@ -81,6 +81,7 @@
       </div>
     </div>`;
     AL.bindMobileSidebar(root);
+    AL.enhanceSelects(root);
     root.querySelectorAll('[data-theme-toggle]').forEach((b) => b.addEventListener('click', () => AL.theme.toggle()));
     root.querySelector('#cmd-k-btn').addEventListener('click', () => openCommandPalette(root));
     document.onkeydown = (e) => {
@@ -280,7 +281,7 @@
       <div class="dc-head">
         <div class="grow">
           <div class="dc-name">${AL.esc(keyName(k))} <button class="btn btn-icon btn-ghost btn-sm" data-key-action="remark" data-key-id="${k.id}" title="修改备注" style="padding:2px">${AL.icon('edit', 13)}</button></div>
-          <div class="dc-key">${AL.esc(k.key_display)}</div>
+          <div class="dc-key device-cell">${AL.osIcon(d, 17)}${AL.esc(k.key_display)}</div>
         </div>
         ${badgeStatus(k.status)}
       </div>
@@ -417,7 +418,7 @@
     const ov = AL.modal(
       `<div class="modal-head"><h3>${AL.icon('activity', 18)} 设备监控 · ${AL.esc(keyName(k))}</h3><button class="modal-close" data-close>×</button></div>
       <div id="detail-body"><div class="muted">正在加载实时遥测…</div></div>`,
-      { wide: true }
+      { wide: true, cls: 'detail-drawer' }
     );
     const body = ov.querySelector('#detail-body');
     let tele = null;
@@ -710,6 +711,7 @@
     const renderPanel = async () => {
       body.innerHTML = `<div class="card mb-16 tight"><div class="row gap-12 wrap"><span class="section-title" style="margin:0">目标设备</span><select class="select" id="acl-key-select" style="width:auto;min-width:260px">${keys.map((k) => `<option value="${k.id}" ${k.id === currentId ? 'selected' : ''}>${AL.esc(keyName(k))} · ${AL.esc(k.key_display)}</option>`).join('')}</select><span class="muted" style="font-size:12px">为这台设备配置「调用来源限制」</span></div></div><div id="acl-body"><div class="card muted">加载中…</div></div>`;
       body.querySelector('#acl-key-select').addEventListener('change', (e) => { currentId = e.target.value; loadAcl(); });
+      AL.enhanceSelects(body);
       await loadAcl();
     };
     const loadAcl = async () => {
@@ -887,6 +889,7 @@
     body.querySelector('#logs-pull').addEventListener('click', pull);
     body.querySelector('#logs-key').addEventListener('change', pull);
     body.querySelector('#logs-cat').addEventListener('change', pull);
+    AL.enhanceSelects(body);
     if (AL.query('key')) pull();
   };
 
@@ -1006,8 +1009,9 @@
             <div class="row gap-16 mb-16">
               <div class="avatar lg" id="avatar-preview">${av}</div>
               <div class="grow">
-                <div style="font-size:12.5px;margin-bottom:6px" class="muted">头像（PNG / JPEG / WebP，≤ 2MB，服务端魔数校验并转码为 WebP 剥离 EXIF）</div>
-                <div class="row gap-8"><input type="file" id="avatar-file" accept="image/png,image/jpeg,image/webp" style="font-size:12px;max-width:190px"><button class="btn btn-sm" id="avatar-upload">上传头像</button></div>
+                <div class="muted profile-avatar-label">个人头像</div>
+                <div class="row gap-8 wrap profile-avatar-actions"><label class="btn btn-sm file-picker">${AL.icon('plus', 14)} 选择图片<input type="file" id="avatar-file" accept="image/png,image/jpeg,image/webp"></label><button class="btn btn-sm" id="avatar-upload">上传头像</button></div>
+                <div class="hint">PNG、JPEG 或 WebP，最大 2MB</div>
               </div>
             </div>
             <div class="field"><label>昵称（2–24 字符）</label><input class="input" id="prof-nickname" value="${AL.esc(me.nickname || '')}" maxlength="24"></div>

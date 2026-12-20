@@ -763,12 +763,13 @@ async fn public_leaderboard(
     let rows = if period == "month" {
         sqlx::query(
             "SELECT u.id AS user_id, u.nickname, u.hide_on_leaderboard, u.avatar_url,
-                    SUM(t.contribution_score) AS score, SUM(t.valid_bytes_forwarded) AS bytes,
+                    COALESCE(SUM(t.contribution_score), 0) AS score,
+                    COALESCE(SUM(t.valid_bytes_forwarded), 0) AS bytes,
                     COUNT(DISTINCT r.id) AS node_count
-             FROM relay_traffic_daily t JOIN relay_nodes r ON r.id = t.relay_node_id
-             JOIN users u ON u.id = r.user_id
-             WHERE r.is_official = 0 AND u.status = 'active' AND t.stat_date >= ?
-             GROUP BY u.id ORDER BY score DESC LIMIT 50",
+             FROM relay_nodes r JOIN users u ON u.id = r.user_id
+             LEFT JOIN relay_traffic_daily t ON t.relay_node_id = r.id AND t.stat_date >= ?
+             WHERE r.is_official = 0 AND u.status = 'active'
+             GROUP BY u.id ORDER BY score DESC, node_count DESC, u.created_at ASC LIMIT 50",
         )
         .bind(&month_start)
         .fetch_all(&state.pool)
@@ -777,12 +778,13 @@ async fn public_leaderboard(
     } else {
         sqlx::query(
             "SELECT u.id AS user_id, u.nickname, u.hide_on_leaderboard, u.avatar_url,
-                    SUM(t.contribution_score) AS score, SUM(t.valid_bytes_forwarded) AS bytes,
+                    COALESCE(SUM(t.contribution_score), 0) AS score,
+                    COALESCE(SUM(t.valid_bytes_forwarded), 0) AS bytes,
                     COUNT(DISTINCT r.id) AS node_count
-             FROM relay_traffic_daily t JOIN relay_nodes r ON r.id = t.relay_node_id
-             JOIN users u ON u.id = r.user_id
+             FROM relay_nodes r JOIN users u ON u.id = r.user_id
+             LEFT JOIN relay_traffic_daily t ON t.relay_node_id = r.id
              WHERE r.is_official = 0 AND u.status = 'active'
-             GROUP BY u.id ORDER BY score DESC LIMIT 50",
+             GROUP BY u.id ORDER BY score DESC, node_count DESC, u.created_at ASC LIMIT 50",
         )
         .fetch_all(&state.pool)
         .await
