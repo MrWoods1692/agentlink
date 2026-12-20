@@ -343,12 +343,6 @@
           </div>
         </div></section>
         <section class="section" style="padding-top:8px"><div class="container">
-          <div class="rules-grid" id="relay-rules-grid">
-            ${(intro.rules || []).map((r, i) => `<div class="rule-card" style="--ac:${['var(--accent)', 'var(--text)', 'var(--ok)', 'var(--warn)'][i % 4]}">
-              <div class="row gap-8 mb-8 rc-head">${AL.icon(['activity', 'globe', 'zap', 'shield'][i] || 'activity', 18)}<b>${AL.esc(r.title)}</b></div>
-              <p>${AL.esc(r.desc)}</p>
-            </div>`).join('')}
-          </div>
           <div id="relay-page-map"></div>
           <div style="display:grid;grid-template-columns:1.2fr .8fr;gap:20px;margin-top:20px" class="relay-bottom-grid">
             <div class="card"><div id="relay-page-leaderboard"></div></div>
@@ -357,11 +351,8 @@
               <ul class="soft" style="font-size:13px;padding-left:18px;line-height:1.95;margin:0 0 16px">
                 <li>具备公网 IPv4/IPv6，或通过 NAT 端口转发 / DDNS 映射到本机中继端口</li>
                 <li>安装 AgentLink CLI 并在向导或本地面板中显式开启中继贡献</li>
-                <li>可设置贡献带宽上限（令牌桶精确限速），默认不限速</li>
-                <li>在线稳定性与所在地区稀缺度共同决定贡献值系数</li>
-                <li>禁止自刷流量，同一账号 Key 互传流量将被直接剔除</li>
+                <li>可设置贡献带宽上限</li>
               </ul>
-              <div class="alert alert-info" style="font-size:12.5px">地图坐标基于 GeoIP 脱敏到城市级中心点，不会展示你的真实公网 IP 或精确地址。</div>
               <a class="btn btn-primary btn-block" href="#/download">${AL.icon('download', 15)} 下载并开启中继贡献</a>
             </div>
           </div>

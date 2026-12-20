@@ -329,8 +329,7 @@
           <div class="mt-row"><span>带宽上限</span><b>${Number(n.bandwidth_limit_mbps || 0).toFixed(0)} Mbps</b></div>
           <div class="mt-row"><span>实时负载</span><b>${Number(n.measured_mbps || 0).toFixed(1)} Mbps</b></div>
           <div class="mt-row"><span>稳定在线</span><b>${AL.fmtDuration(n.stable_online_seconds)}</b></div>
-          <div class="mt-row"><span>延迟状态</span><b>${AL.esc(n.latency_status)}</b></div>
-          <div class="mt-row"><span>区域稀缺系数</span><b>${Number(n.region_scarcity_factor || 1).toFixed(2)}</b></div>`;
+          <div class="mt-row"><span>延迟状态</span><b>${AL.esc(n.latency_status)}</b></div>`;
       };
       const showTip = (el, html, ev) => {
         tooltip.innerHTML = html;

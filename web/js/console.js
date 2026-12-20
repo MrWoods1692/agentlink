@@ -810,7 +810,7 @@
         <div class="stat-card"><div class="sc-label">${AL.icon('chart', 14)} 本月贡献值</div><div class="sc-value">${AL.fmtScore(totalMonth)}</div><div class="sc-sub">参与官网月榜排名</div></div>
         <div class="stat-card"><div class="sc-label">${AL.icon('zap', 14)} 本月有效转发</div><div class="sc-value">${AL.fmtBytes(monthBytes)}</div><div class="sc-sub">已剔除同账号互刷流量</div></div>
       </div>
-      <div style="display:grid;grid-template-columns:1.4fr .65fr;gap:18px" class="relay-console-grid">
+      <div>
         <div>
           ${nodes.length ? nodes.map((n) => `
             <div class="card mb-16">
@@ -826,7 +826,7 @@
               </div>
               <div class="form-grid-3 mb-16">
                 <div><div class="muted" style="font-size:11.5px">实时转发速率 / 带宽上限</div><div class="mono" style="font-size:16px;margin-top:4px">${Number(n.measured_mbps || 0).toFixed(2)} <span class="muted" style="font-size:12px">/ ${Number(n.bandwidth_limit_mbps || 0) > 0 ? Number(n.bandwidth_limit_mbps).toFixed(0) + ' Mbps' : '不限速'}</span></div><div class="meter mt-8 ${n.congestion_level >= 80 ? 'hot' : n.congestion_level >= 45 ? 'warn' : 'ok'}"><i style="width:${Math.min(100, n.congestion_level || 0)}%"></i></div></div>
-                <div><div class="muted" style="font-size:11.5px">区域稀缺系数 / 稳定性系数</div><div class="mono" style="font-size:16px;margin-top:4px">× ${Number(n.region_scarcity_factor || 0).toFixed(2)} <span class="muted" style="font-size:12px">/ × ${Number(n.stability_factor || 0).toFixed(2)}</span></div><div class="muted" style="font-size:11.5px;margin-top:6px">稳定在线 ${AL.fmtDuration(n.stable_online_seconds || 0)}</div></div>
+                <div><div class="muted" style="font-size:11.5px">稳定在线</div><div class="mono" style="font-size:16px;margin-top:4px">${AL.fmtDuration(n.stable_online_seconds || 0)}</div></div>
                 <div><div class="muted" style="font-size:11.5px">今日 / 本月 / 累计贡献值</div><div class="mono" style="font-size:13px;margin-top:4px;line-height:1.9">今日 ${AL.fmtScore(n.today_contribution)}<br>本月 ${AL.fmtScore(n.month_contribution)}<br>累计 ${AL.fmtScore(n.total_contribution)}</div></div>
               </div>
               <div class="row gap-8 wrap">
@@ -835,25 +835,7 @@
               </div>
             </div>`).join('') : `<div class="empty-state"><h3>你还没有社区中继节点</h3><p>在电脑上运行 CLI 安装向导并在检测到公网/NAT 环境时勾选同意贡献，或在本地面板 / CLI 中执行 <span class="mono">agentlink relay enable</span> 即可自动注册。</p><div class="code-block" style="max-width:420px;margin:0 auto 16px;text-align:left">agentlink relay enable<br>agentlink relay limit 10mbps<br>agentlink relay status</div><a class="btn btn-primary" href="#/download">${AL.icon('download', 15)} 下载并配置 CLI</a></div>`}
         </div>
-        <div>
-          <div class="card mb-16">
-            <div class="section-title">贡献值计算公式</div>
-            <div class="code-block" style="font-size:11.5px;margin-bottom:12px">贡献值 = 有效转发字节<br>        × 区域稀缺系数<br>        × 在线稳定性系数</div>
-            <div class="muted" style="font-size:12.5px;line-height:1.8">区域稀缺系数：所在地区中继密度越低、需求越高，系数越高（1.0–2.0），鼓励分布式均衡覆盖。在线稳定性系数：基于连续在线时长与可用率动态计算（0.6–1.0），频繁掉线节点系数衰减。</div>
-          </div>
-          <div class="card mb-16">
-            <div class="section-title">防自刷机制</div>
-            <ul class="soft" style="font-size:12.5px;padding-left:18px;line-height:1.9;margin:0">${(data.anti_self_rules || []).map((r) => `<li>${AL.esc(r)}</li>`).join('')}</ul>
-          </div>
-          <div class="card">
-            <div class="section-title">中继节点要求</div>
-            <p class="muted" style="font-size:12.5px;margin:0 0 10px">公网 IP 或 NAT 端口转发 / DDNS 映射环境；可在本地面板修改节点名称与贡献带宽上限（默认不限速，令牌桶限速）。</p>
-            <a class="btn btn-sm btn-block" href="#/relay">查看公开节点地图与排行榜</a>
-          </div>
-        </div>
       </div>`;
-    const g = body.querySelector('.relay-console-grid');
-    if (g && window.innerWidth <= 1024) g.style.gridTemplateColumns = '1fr';
     body.querySelectorAll('[data-relay-rename]').forEach((b) => {
       b.addEventListener('click', async () => {
         const id = b.dataset.relayRename;
