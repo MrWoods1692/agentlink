@@ -785,7 +785,7 @@ fn apply_update_job(job_path: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         match replace_target(&target, &staged) {
-            Ok(b) => backup = b,
+            Ok(_) => {}
             Err((code, msg)) => {
                 let _ = fs::remove_file(&staged);
                 return helper_fail(&status_path, &code, msg);

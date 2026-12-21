@@ -49,7 +49,7 @@ PrivilegesRequired=admin
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
-Name: "chinese"; MessagesFile: "compiler:ChineseSimplified.isl"
+Name: "chinese"; MessagesFile: "ChineseSimplified.isl"
 
 [Tasks]
 Name: "addtopath"; Description: "将 AgentLink 加入当前用户 PATH（推荐，重启终端后生效）"; GroupDescription: "安装选项:"
