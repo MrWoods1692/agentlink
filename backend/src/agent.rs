@@ -400,12 +400,15 @@ pub async fn authorize_acl(
         }
         Ok(Some(caller))
     } else {
-        if header_str(headers, "x-caller-key").is_some() {
-            let caller = match caller {
-                Some(c) => c,
-                None => verify_caller(state, headers).await?,
-            };
-            return Ok(Some(caller));
+        if caller.is_some() {
+            return Ok(caller);
+        }
+        // allow_all 是默认策略：调用端身份头只是可选元数据，不能因为格式错误把默认开放的
+        // 目标变成 403。只有 allow_list 分支才强制校验签名与白名单。
+        if header_str(headers, "x-caller-key").is_some() || header_str(headers, "x-caller-key-id").is_some() {
+            if let Ok(c) = verify_caller(state, headers).await {
+                return Ok(Some(c));
+            }
         }
         Ok(None)
     }
@@ -417,17 +420,24 @@ async fn agent_exec(
     Json(body): Json<ExecBody>,
 ) -> ApiResult<Json<Value>> {
     let ip = client_ip(&headers);
-    let caller = if caller_headers_present(&headers) {
-        Some(verify_caller(&state, &headers).await?)
-    } else {
-        None
-    };
     let plain_key = header_str(&headers, "x-agent-key")
         .map(|s| s.to_string())
         .filter(|s| !s.is_empty())
         .or_else(|| if body.key.trim().is_empty() { None } else { Some(body.key.trim().to_string()) });
-    let (target, device_row) = if let Some(plain_key) = plain_key {
-        resolve_target(&state, &plain_key).await?
+    let (target, device_row, caller) = if let Some(plain_key) = plain_key {
+        let (target, device_row) = resolve_target(&state, &plain_key).await?;
+        // Caller headers are optional metadata for an allow_all target. A malformed caller identity
+        // must not turn the default open policy into a 403; only allow_list targets enforce it.
+        let caller = if caller_headers_present(&headers) {
+            match verify_caller(&state, &headers).await {
+                Ok(c) => Some(c),
+                Err(e) if target.acl_mode == "allow_all" => None,
+                Err(e) => return Err(e),
+            }
+        } else {
+            None
+        };
+        (target, device_row, caller)
     } else {
         let selector = if !body.target_key_id.trim().is_empty() {
             body.target_key_id.trim()
@@ -435,19 +445,17 @@ async fn agent_exec(
             body.target.trim()
         };
         if selector.is_empty() {
-            return Err(if caller.is_some() {
-                ApiError::bad_request("TARGET_REQUIRED", "缺少目标设备：请提供 target_key_id 或 target（同账号设备 ID / 主机名 / 备注）")
-            } else {
-                ApiError::unauthorized("INVALID_KEY", "缺少目标设备 Key")
-            });
+            return Err(ApiError::unauthorized("INVALID_KEY", "缺少目标设备 Key"));
         }
-        let Some(caller_ref) = caller.as_ref() else {
+        if !caller_headers_present(&headers) {
             return Err(ApiError::forbidden(
                 "ACL_CLIENT_REQUIRED",
                 "按设备 ID 或名称调用需要已绑定的调用端身份签名，请先在本机运行 agentlink setup 绑定 Key",
             ));
-        };
-        select_same_account_target(&state, caller_ref, selector).await?
+        }
+        let caller = verify_caller(&state, &headers).await?;
+        let (target, device_row) = select_same_account_target(&state, &caller, selector).await?;
+        (target, device_row, Some(caller))
     };
     let caller = authorize_acl(&state, &headers, &target, caller).await?;
 

@@ -213,8 +213,8 @@ curl -X POST https://你的控制面/api/v1/agent/exec \
 
 ## 6. ACL 与同账号权限
 
-- `allow_all`：拥有目标 Key 或同账号已签名调用端即可执行。
-- `allow_list`：目标设备只允许白名单中的调用端 Key 执行；服务端会校验 `X-Caller-Key`、`X-Timestamp`、`X-Nonce`、`X-Signature`，并拒绝复用 nonce。
+- `allow_all`（默认）：新 Key 创建后即为该模式，拥有目标 Key 或同账号已签名调用端即可执行。官方接口即使附带了无效 / 不完整的调用端身份头，也不会因此返回 403；调用端头只是可选元数据。
+- `allow_list`（需显式修改）：目标设备只允许白名单中的调用端 Key 执行；服务端会校验 `X-Caller-Key`、`X-Timestamp`、`X-Nonce`、`X-Signature`，并拒绝复用 nonce。
 - 同账号不等于绕过 ACL：即使目标属于同一账号，如果目标白名单未包含本机 Key，也会被拒绝。
 - 被拒绝时，让账号所有者在控制台「设备与 Key → 访问控制」中把本机 Key 加入目标白名单，或把目标改成 `allow_all`。不要尝试伪造签名或复用 nonce。
 - 更换 / 重置本机 Key 后，需要重新加入目标白名单。
@@ -265,8 +265,7 @@ agentlink relay name 我的节点      # 设置节点名称
 | `尚未初始化，请先运行 agentlink setup` | 引导用户运行 `agentlink setup` 绑定 Key。 |
 | `404 TARGET_NOT_FOUND` | 同账号下没有匹配设备；运行 `agentlink devices` 后使用准确名称或完整 `key_id`。 |
 | `400 TARGET_AMBIGUOUS` | 匹配到多台设备；列出候选并要求用户指定完整 `key_id`。 |
-| `未允许当前设备调用` / `403 ACL_KEY_DENIED` | 目标 ACL 未允许本机 Key；让账号所有者在控制台添加本机 Key 到白名单。 |
-| `403 ACL_CLIENT_REQUIRED` | 设备开启白名单，但请求没有有效调用端签名；改用 CLI / MCP，不要用裸 HTTP。 |
+| `403 ACL_CLIENT_REQUIRED` / `403 ACL_KEY_DENIED` | 仅在目标显式开启 `allow_list` 时出现：请求没有有效调用端签名，或调用端不在白名单中。改用 CLI / MCP，或让所有者在控制台添加本机 Key；`allow_all` 目标不应因调用端头无效而报此错。 |
 | `403 ACL_SIGNATURE_EXPIRED` / `ACL_NONCE_REPLAY` | 检查本机时间同步后重试一次。 |
 | `503 DEVICE_OFFLINE` | 目标离线；提示用户在目标机器运行 `agentlink start` 或检查网络。 |
 | `429 RATE_LIMITED` | 降低调用频率，不要连续重试。 |

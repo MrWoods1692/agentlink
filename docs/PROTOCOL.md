@@ -102,6 +102,8 @@
 | 429 | `RATE_LIMITED` | 超过用户类型 API 每分钟速率上限 |
 | 503 | `DEVICE_OFFLINE` | 目标设备离线 |
 
+默认策略为 `allow_all`：新 Key 无需任何额外配置即可被官方接口调用，调用端身份头（`X-Caller-Key` 等）只是可选元数据；即使携带了格式错误的调用端头，只要目标仍是 `allow_all`，请求不会被拒绝。只有用户显式把目标改为 `allow_list` 时，服务端才强制校验调用端签名并检查 `key_acl_rules`，否则返回 `ACL_CLIENT_REQUIRED` / `ACL_KEY_DENIED`。
+
 ### 2.2 `GET /api/v1/agent/status?key=<target_key>`
 
 返回 `status`、`online`、`key_id`、`acl_mode`、`device{...}`、`latest_announcement`。
