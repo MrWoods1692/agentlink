@@ -25,7 +25,7 @@
 | 网络探测与路由建议 | LAN 子网探测、NAT 类型判断与就近中继节点推荐；远程执行命令与终端经控制面加密 WebSocket 网关转发 |
 | 社区中继网络 | 公网节点可登记贡献状态并设置限速；官网提供中继地图与贡献榜。**当前版本尚未实现独立中继数据转发**，远程连接仍经控制面加密网关；中继数据面为后续规划 |
 | 贡献统计 | 节点主动上报带宽、在线时长与流量统计；当前为自报数据展示，不构成真实中继流量结算 |
-| AI Agent 接入 | 使用文档、可下载的 Agent Skill、MCP stdio 服务（`agentlink_exec` / `agentlink_status` / `agentlink_terminals`） |
+| AI Agent 接入 | 使用文档、可下载的 Agent Skill（含完整安装 / 发现 / 执行 / 排错流程）、MCP stdio 服务（`agentlink_devices` / `agentlink_exec` / `agentlink_status` / `agentlink_terminals`） |
 | 设备监控 | 心跳与 4 秒遥测：CPU 总分核、内存、Swap、磁盘、网络、设备画像（主机 / OS / NAT 类型） |
 | 本地优先日志 | Shell / ACL / 中继 / 系统日志仅存本地设备并自动滚动清理；控制台按需经加密通道实时拉取，离线明确提示 |
 | 账号与注册 | 注册申请 + 管理员审批制、知名邮箱白名单、严格密码策略、滑块人机验证、GitHub / LinuxDo 快捷登录；不依赖邮箱验证码或 SMTP 发件 |
@@ -171,7 +171,7 @@ ACL 白名单仍严格生效：目标设备未允许当前调用端时，列表�
 
 - 本机已安装并 `agentlink setup` 后，可在支持 MCP 的客户端中添加 stdio 服务：命令 `agentlink`，参数 `["mcp", "--target", "<目标设备名称或 Key>"]`；`--target` 可省略（默认使用 `AGENTLINK_TARGET`，仅一台在线且允许的机器时自动选择），`--server` 覆盖服务端地址。
 - MCP 提供四个工具：`agentlink_exec`（执行命令，返回退出码、stdout、stderr）、`agentlink_status`（设备在线/ACL 状态）、`agentlink_terminals`（列出可用终端）、`agentlink_devices`（列出同账号允许操作的设备）。`exec/status/terminals` 均支持可选 `target` 参数；在 ACL 白名单模式下使用本机身份自动签名。
-- 使用文档见 `/#/docs`，可下载的 Agent Skill 位于 [`web/assets/agentlink-skill.md`](web/assets/agentlink-skill.md)（部署后为 `/assets/agentlink-skill.md`）。将 Skill 交给 Agent 后，它可按 CLI → MCP → HTTP 的顺序选择可用方式。
+- 使用文档见 `/#/docs`，可下载的 Agent Skill 位于 [`web/assets/agentlink-skill.md`](web/assets/agentlink-skill.md)（部署后为 `/assets/agentlink-skill.md`）。Skill 包含安装绑定、同账号设备发现、CLI / MCP / HTTP 详细用法、ACL 与错误恢复、自动更新及典型示例；将 Skill 交给 Agent 后，它可按 CLI → MCP → HTTP 的顺序选择可用方式。
 
 ---
 

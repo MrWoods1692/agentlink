@@ -169,7 +169,7 @@
       <section class="doc-section">
         <div class="doc-eyebrow">AGENT SKILL</div>
         <h1>Agent Skill</h1>
-        <p class="doc-lead">Skill 是一份给 AI 助手的行为说明，定义了何时使用 AgentLink、如何选择 CLI / MCP / HTTP，以及执行与安全约束。它适用于支持 Agent Skills（SKILL.md）的助手，也可以作为通用提示词使用。</p>
+        <p class="doc-lead">Skill 是一份给 AI 助手的完整操作说明，涵盖安装绑定、同账号设备发现、CLI / MCP / HTTP 调用、ACL 白名单、自动更新、网络维护、安全约束、错误恢复与典型示例。它适用于支持 Agent Skills（SKILL.md）的助手，也可以作为通用提示词使用。</p>
       </section>
       <section class="doc-section">
         <h2>下载与安装</h2>
@@ -177,17 +177,24 @@
           <a class="btn btn-primary" href="/assets/agentlink-skill.md" download="agentlink-skill.md">${AL.icon('download', 16)} 下载 SKILL.md</a>
           <a class="btn" href="#/console/skill">在控制台查看提示词</a>
         </div>
-        <p>将下载的文件保存为 <code>agentlink/SKILL.md</code> 并放入助手的 Skills 目录（例如项目内 <code>.claude/skills/agentlink/SKILL.md</code>）。或者直接把文件内容粘贴到助手的系统提示词中，再把文中的 <code>al_live_目标Key</code> 替换为真实 Device Key。</p>
+        <p>将下载的文件保存为 <code>agentlink/SKILL.md</code> 并放入助手的 Skills 目录（例如项目内 <code>.claude/skills/agentlink/SKILL.md</code>）。或者直接把文件内容粘贴到助手的系统提示词中。Skill 不要求写入真实 Device Key：在本机运行 <code>agentlink setup</code> 绑定后，助手即可用设备名称或 <code>key_id</code> 操作同账号允许的机器。</p>
         ${code('# 示例：Claude Code 项目级安装\nmkdir -p .claude/skills/agentlink\ncurl -fsSL ' + location.origin + '/assets/agentlink-skill.md -o .claude/skills/agentlink/SKILL.md', true)}
         <div class="doc-note"><strong>安全提示：</strong>不要把真实 Device Key 写进要分享的 Skill 文件或仓库。需要签名访问 ACL 设备时，请在本机使用 <code>agentlink mcp --target …</code>，密钥保存在本机配置中。</div>
       </section>
       <section class="doc-section">
         <h2>Skill 包含什么</h2>
         <ul class="doc-list">
-          <li><strong>适用场景：</strong>远程执行、排查问题、查看设备状态时调用 AgentLink。</li>
-          <li><strong>调用优先级：</strong>本机 CLI / MCP 优先，仅在没有客户端且目标未开白名单时才使用 HTTP。</li>
-          <li><strong>执行准则：</strong>只执行必要命令；优先非交互式参数；高风险操作先确认；根据退出码判断结果。</li>
-          <li><strong>错误恢复：</strong>覆盖离线、ACL 拒绝、账号封禁、限流与 Key 失效等情况。</li>
+          <li><strong>快速决策流程：</strong>先检查本机 CLI，再用 <code>agentlink devices</code> 发现设备，按「在线 + 可操作」筛选目标。</li>
+          <li><strong>安装与绑定：</strong>Windows 安装器、Linux / macOS 二进制、交互式与非交互式 <code>setup</code>、守护进程与本地面板。</li>
+          <li><strong>设备发现：</strong><code>devices [--json]</code> 字段说明、目标优先级（名称 / 主机名 / 备注 / key_id / 完整 Key）与自动选择规则。</li>
+          <li><strong>远程执行：</strong><code>exec</code> 的 <code>--target</code>、<code>--cmd</code>、<code>--cwd</code>、<code>--timeout</code>，退出码与日志。</li>
+          <li><strong>状态与终端：</strong><code>status --target</code>、MCP <code>agentlink_status</code> / <code>agentlink_terminals</code>。</li>
+          <li><strong>MCP 接入：</strong>stdio 配置示例、四个工具及参数、环境变量、手动 JSON-RPC 验证、stdout / stderr 约定。</li>
+          <li><strong>HTTP API：</strong>curl 示例、请求体与响应字段、仅适用于未开白名单的目标。</li>
+          <li><strong>ACL 与同账号：</strong>allow_all / allow_list 区别、签名头、白名单被拒的处理方式。</li>
+          <li><strong>更新与网络：</strong><code>update --check</code>、自动更新开关、中继与网络状态命令。</li>
+          <li><strong>安全与错误恢复：</strong>高风险操作确认、退出码判断、离线 / ACL / 限流 / 封禁 / 更新失败的处理表。</li>
+          <li><strong>典型示例：</strong>查看磁盘内存、多设备选择、ACL 被拒、Windows 终端、检查更新。</li>
         </ul>
       </section>`,
   };
