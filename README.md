@@ -134,23 +134,43 @@ agentlink exec --target al_live_目标Key --cmd "ls -la /tmp"
 ```bash
 agentlink setup [--server URL] [--key KEY] [--yes] [--relay true|false] [--limit 10mbps]
 agentlink start | stop | restart | status
-agentlink logs [-f] [-n 100] [--type shell|acl|relay|system]
-agentlink exec --target <KEY> --cmd "<command>" [--cwd DIR] [--timeout 60]
-agentlink mcp --target <KEY> [--server URL]
+agentlink devices [--json]
+agentlink exec [--target <KEY|名称|主机名|备注|KEY_ID>] --cmd "<command>" [--cwd DIR] [--timeout 60]
+agentlink status [--target <目标设备>]
+agentlink mcp [--target <KEY|名称|主机名|KEY_ID>] [--server URL]
 agentlink panel [--open] [--port 19800]
 agentlink relay status | enable | disable | limit <rate> | name <node_name>
 agentlink net status | test | mode <direct|system|proxy|custom> [--proxy URL] [--bind IP]
 agentlink net public-endpoint set --host <host> --external-port <port> [--local-port 19900] [--proto tcp|udp|both]
 agentlink net public-endpoint verify | clear
-agentlink update
+agentlink update [--check] [--auto on|off]
 ```
 
 配置与日志默认保存在系统配置目录下的 `agentlink/`（可用 `AGENTLINK_HOME` 修改）。CLI 在 `setup` 时生成设备身份密钥并仅上报公钥；私钥保存在本机配置中。
 
+### 同账号设备直连操作
+
+`agentlink setup` 绑定一个 Device Key 后，本机即成为该账号的已签名调用端。运行 `agentlink devices` 可以列出**同账号下的全部已绑定设备**，并标记哪些设备允许当前机器操作（目标设备为 `allow_all`，或目标设备 ACL 白名单包含本机 Key）。只要目标设备允许，就可以直接用设备名称、主机名、备注或 `key_id` 发起调用，无需再复制目标设备的明文 Device Key：
+
+```bash
+agentlink devices                              # 查看同账号设备、在线状态与 ACL 是否允许
+agentlink exec --target 构建机 --cmd "uptime"   # 按备注 / 主机名 / key_id 指定目标
+agentlink exec --cmd "df -h"                   # 仅一台在线且允许的机器时自动选择
+agentlink status --target 构建机                # 查看该目标在线状态
+```
+
+ACL 白名单仍严格生效：目标设备未允许当前调用端时，列表会标记为「未授权」，调用会被客户端与服务端同时拒绝。MCP 同样支持 `target` 参数与 `agentlink_devices` 工具，`--target` 可省略。
+
+### 自动更新与安装
+
+- 后台守护进程默认开启自动更新（`auto_update = true`），定期检查控制面 `download_links.version`，自动下载并校验新版本（HTTPS、文件格式、可执行版本号），由独立更新助手替换程序文件并重启服务；`agentlink update --auto off` 可关闭，`agentlink update --check` 仅检查不安装。
+- 更新过程会先停止旧版守护进程（包括旧安装路径残留的 `agentlink run` 进程）再替换文件，下一次启动自动清理 `*.old.exe` 备份；守护进程使用单实例文件锁，避免新旧版本同时运行冲突。
+- Windows 安装器默认安装到当前用户可写目录 `%LOCALAPPDATA%\Programs\AgentLink`，无需每次更新提权；安装/升级时会自动终止旧版进程、迁移并清理旧版 `C:\Program Files\AgentLink` 与冲突 PATH 项，因此重装不会再残留旧版本。
+
 ### 接入 AI 客户端（MCP）与 Agent Skill
 
-- 本机已安装并 `agentlink setup` 后，可在支持 MCP 的客户端中添加 stdio 服务：命令 `agentlink`，参数 `["mcp", "--target", "<目标设备 Device Key>"]`；也可用环境变量 `AGENTLINK_TARGET` 指定目标，`--server` 覆盖服务端地址。
-- MCP 提供三个工具：`agentlink_exec`（执行命令，返回退出码、stdout、stderr）、`agentlink_status`（设备在线/ACL 状态）、`agentlink_terminals`（列出可用终端）。在 ACL 白名单模式下使用本机身份自动签名。
+- 本机已安装并 `agentlink setup` 后，可在支持 MCP 的客户端中添加 stdio 服务：命令 `agentlink`，参数 `["mcp", "--target", "<目标设备名称或 Key>"]`；`--target` 可省略（默认使用 `AGENTLINK_TARGET`，仅一台在线且允许的机器时自动选择），`--server` 覆盖服务端地址。
+- MCP 提供四个工具：`agentlink_exec`（执行命令，返回退出码、stdout、stderr）、`agentlink_status`（设备在线/ACL 状态）、`agentlink_terminals`（列出可用终端）、`agentlink_devices`（列出同账号允许操作的设备）。`exec/status/terminals` 均支持可选 `target` 参数；在 ACL 白名单模式下使用本机身份自动签名。
 - 使用文档见 `/#/docs`，可下载的 Agent Skill 位于 [`web/assets/agentlink-skill.md`](web/assets/agentlink-skill.md)（部署后为 `/assets/agentlink-skill.md`）。将 Skill 交给 Agent 后，它可按 CLI → MCP → HTTP 的顺序选择可用方式。
 
 ---
@@ -167,6 +187,8 @@ agentlink update
 | `AGENTLINK_COOKIE_SECURE` | `0` | 置 `1` 强制 Cookie 带 `Secure`（HTTPS 部署时开启） |
 | `AGENTLINK_ALLOW_PRIVATE_PROBE` | 未设置 | 仅本地开发：允许公网入口探测访问 127.0.0.1 / 内网地址（生产保持关闭） |
 | `AGENTLINK_HOME`（CLI） | 系统配置目录/agentlink | CLI 配置、密钥、日志目录 |
+| `AGENTLINK_AUTO_UPDATE`（CLI） | 未设置 | 置 `0`/`false` 可在本次运行中临时禁用后台自动更新（不修改配置文件） |
+| `AGENTLINK_UPDATE_INITIAL_SECS` / `AGENTLINK_UPDATE_INTERVAL_SECS`（CLI） | `120` / `21600` | 守护进程首次检查更新延迟与检查周期（秒） |
 | `AGENTLINK_DEVICE_TYPE` / `AGENTLINK_GPU_NAME`（CLI） | 自动检测 | 手动覆盖设备类型 / GPU 名称 |
 
 ---

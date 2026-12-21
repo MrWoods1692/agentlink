@@ -64,6 +64,8 @@ pub async fn run_daemon(ctx: Arc<Ctx>) -> Result<(), String> {
     });
     // relay heartbeat loop
     tokio::spawn(relay_loop(ctx.clone()));
+    // background auto-update loop
+    tokio::spawn(auto_update_loop(ctx.clone()));
 
     let mut backoff_secs = 3u64;
     loop {
@@ -168,6 +170,92 @@ enum Disconnect {
     Normal,
     Kicked(String),
     Banned { admin_email: String, reason: Option<String>, until: Option<String> },
+}
+
+fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(default)
+}
+
+/// Periodically checks for a newer CLI release and installs it automatically when enabled and
+/// the installation directory is writable by the current user. After a successful hand-off the
+/// daemon exits so the non-elevated waiter can start the new binary.
+async fn auto_update_loop(ctx: Arc<Ctx>) {
+    let initial = env_u64("AGENTLINK_UPDATE_INITIAL_SECS", 120).max(1);
+    let interval = env_u64("AGENTLINK_UPDATE_INTERVAL_SECS", 6 * 3600).max(5);
+    tokio::time::sleep(Duration::from_secs(initial)).await;
+    loop {
+        // Re-read config every cycle so `agentlink update --auto off` takes effect without a restart.
+        let cfg = crate::config::load_config();
+        let env_disabled = matches!(
+            std::env::var("AGENTLINK_AUTO_UPDATE").ok().as_deref(),
+            Some("0") | Some("false") | Some("off") | Some("OFF")
+        );
+        let auto_enabled = cfg.auto_update && !env_disabled;
+        if auto_enabled && !cfg.key.is_empty() {
+            match crate::update::check(&cfg).await {
+                Ok(release) if release.available => {
+                    crate::logs::system(
+                        &ctx.logs_dir,
+                        cfg.log_max_mb,
+                        json!({
+                            "event": "update_available",
+                            "current": release.current,
+                            "latest": release.latest,
+                            "url": release.download_url,
+                            "auto": true
+                        }),
+                    );
+                    // Auto-update must never pop an elevation prompt in the background; if the install
+                    // directory is protected the panel shows a manual update button instead.
+                    match crate::update::install(
+                        &cfg,
+                        &release,
+                        crate::update::UpdateOrigin::Daemon { allow_elevation: false },
+                    )
+                    .await
+                    {
+                        Ok(result) => {
+                            crate::logs::system(
+                                &ctx.logs_dir,
+                                cfg.log_max_mb,
+                                json!({
+                                    "event": "update_installing",
+                                    "version": result.version,
+                                    "restarting": true
+                                }),
+                            );
+                            tokio::time::sleep(Duration::from_millis(300)).await;
+                            std::process::exit(0);
+                        }
+                        Err(e) => {
+                            crate::logs::system(
+                                &ctx.logs_dir,
+                                cfg.log_max_mb,
+                                json!({
+                                    "event": "update_failed",
+                                    "version": release.latest,
+                                    "error": e,
+                                    "auto": true
+                                }),
+                            );
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    crate::logs::system(
+                        &ctx.logs_dir,
+                        cfg.log_max_mb,
+                        json!({"event": "update_check_failed", "error": e}),
+                    );
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(interval)).await;
+    }
 }
 
 async fn handle_ws(

@@ -67,7 +67,7 @@
 
 请求头：
 
-- `X-Agent-Key: <target_key>`（必须；也可在请求体 `key` 字段提供）
+- `X-Agent-Key: <target_key>`（目标设备明文 Key；也可在请求体 `key` 字段提供）
 - ACL 白名单模式必需：`X-Caller-Key: <caller_key>`、`X-Timestamp: <unix秒>`、`X-Nonce: <随机串>`、`X-Signature: base64(Ed25519Sign(caller_device_key, "<timestamp>:<nonce>"))`
 
 请求体：
@@ -82,6 +82,8 @@
 }
 ```
 
+**同账号目标解析（无需目标明文 Key）**：已绑定并签名的调用端可以不传 `key` / `X-Agent-Key`，改为传 `target_key_id`（或别名 `key_id`）或 `target`（同账号设备 `key_id`、`device_id`、主机名、备注或唯一前缀），同时携带上述 `X-Caller-Key` 等签名头。服务端只在调用端所属账号（`device_keys.user_id`）内解析目标，并继续执行目标 ACL 校验：目标为 `allow_all` 时允许；目标为 `allow_list` 时必须存在 `key_acl_rules(target_key_id, caller_key_id)`，否则返回 `403 ACL_KEY_DENIED`。这样新安装并绑定 Key 的 CLI 可以直接操作同账号允许的机器。
+
 成功响应：`request_id / exit_code / stdout / stderr / duration_ms / route`（`route ∈ lan|p2p|public|relay`）。
 
 错误码：
@@ -89,21 +91,46 @@
 | HTTP | error | 说明 |
 | :--- | :--- | :--- |
 | 401 | `INVALID_KEY` | Key 不存在或已失效 |
+| 400 | `TARGET_REQUIRED` | 未提供目标明文 Key 或同账号目标选择参数 |
 | 403 | `ACCOUNT_BANNED` | 账号封禁，响应包含 `admin_email` / `reason` / `banned_until` |
-| 403 | `ACL_CLIENT_REQUIRED` | 目标开启白名单，禁止未部署客户端的 Agent 直调 |
-| 403 | `ACL_KEY_DENIED` | 调用端 Key 不在白名单或签名无效 |
+| 403 | `ACL_CLIENT_REQUIRED` | 目标开启白名单，禁止未部署客户端的 Agent 直调；按名称/ID 调用但缺少调用端签名也会返回此错误 |
+| 403 | `ACL_KEY_DENIED` | 调用端 Key 不在白名单或签名无效，或同账号目标未允许当前调用端 |
 | 403 | `ACL_SIGNATURE_EXPIRED` | 调用端签名时间戳过期 |
 | 403 | `ACL_NONCE_REPLAY` | 调用端 nonce 被重放 |
+| 404 | `TARGET_NOT_FOUND` | 同账号下未找到匹配的目标设备 |
+| 400 | `TARGET_AMBIGUOUS` | 目标选择器匹配到多台设备，需使用完整 `key_id` |
 | 429 | `RATE_LIMITED` | 超过用户类型 API 每分钟速率上限 |
 | 503 | `DEVICE_OFFLINE` | 目标设备离线 |
 
 ### 2.2 `GET /api/v1/agent/status?key=<target_key>`
 
-返回 `status`、`online`、`acl_mode`、`device{...}`、`latest_announcement`。
+返回 `status`、`online`、`key_id`、`acl_mode`、`device{...}`、`latest_announcement`。
+
+同账号目标：`GET /api/v1/agent/status?key_id=<目标Key记录ID>`（或 `?target=<名称/hostname/备注/key_id>`）配合 `X-Caller-Key` 签名头；仅返回同账号且 ACL 允许的目标，否则返回 `ACL_KEY_DENIED`。
 
 ### 2.3 `GET /api/v1/agent/terminals?key_id=<目标Key记录ID>`（或 `?key=<target_key>`）
 
-返回目标设备实时检测到的可用终端：`shells:[{id,label,path,args}]`、`default`、`platform`。控制台登录 Cookie 或 `X-Agent-Key` 鉴权（白名单模式同样校验调用端签名）。
+返回目标设备实时检测到的可用终端：`shells:[{id,label,path,args}]`、`default`、`platform`。控制台登录 Cookie 或 `X-Agent-Key` 鉴权（白名单模式同样校验调用端签名）。也可用 `?key_id=` / `?target=` + `X-Caller-Key` 签名头解析同账号且允许的目标。
+
+### 2.3.1 `GET /api/v1/caller/devices`（同账号设备发现）
+
+请求头：`X-Caller-Key`、`X-Timestamp`、`X-Nonce`、`X-Signature`（与本机绑定设备私钥签名，规范串同上）。
+
+返回当前调用端所属账号下的全部已绑定设备（不包含任何明文 Key）：
+
+```json
+{
+  "caller": {"key_id": "key_...", "device_id": "dev_...", "hostname": "caller-pc", "remark": "本机"},
+  "devices": [
+    {"key_id": "key_...", "device_id": "dev_...", "name": "构建机", "remark": "构建机", "hostname": "build-node",
+     "device_type": "server", "os_info": "...", "online": true, "last_seen_at": "...", "current_route": "relay",
+     "acl_mode": "allow_list", "allowed": true, "is_self": false, "key_display": "al_live_xxxx••••1234"}
+  ],
+  "server_time": "..."
+}
+```
+
+`allowed` 表示该目标是否允许当前调用端操作：本机为 `true`；目标 `allow_all` 为 `true`；目标 `allow_list` 时仅当白名单包含当前调用端 Key 才为 `true`。`agentlink devices` 与 MCP `agentlink_devices` 工具基于此接口实现。
 
 ### 2.4 `WSS /api/v1/agent/pty`
 
@@ -123,7 +150,7 @@
 | 认证 | `POST /api/v1/auth/{register,login,logout}`、`GET /api/v1/auth/me`、`GET /api/v1/auth/oauth/{github,linuxdo}/{start,callback}`；`register` 提交注册申请（返回 `202 {"ok":true,"status":"pending"}`，不创建账号、不发放会话，需管理员审批） |
 | 账号 | `GET /api/v1/account/emails`、`POST /api/v1/account/emails/{id}/{primary,remove}`、`PUT /api/v1/account/{profile,password}`、`POST /api/v1/account/avatar`、`GET/DELETE /api/v1/account/oauth*`、`GET /api/v1/account/sessions` |
 | Key/设备 | `GET/POST /api/v1/keys`、`PATCH/DELETE /api/v1/keys/{id}`、`POST /api/v1/keys/{id}/{reset,unbind}`、`GET/PUT /api/v1/keys/{id}/acl`、`GET /api/v1/keys/{id}/telemetry`、`POST /api/v1/keys/{id}/logs/pull`、`GET /api/v1/keys/{id}/usage` |
-| 设备侧 | `POST /api/v1/devices/bind`、`POST /api/v1/devices/public-endpoint`、`POST /api/v1/devices/public-endpoint/clear`、`GET /api/v1/device/overview`、`GET /api/v1/device/relay-status` |
+| 设备侧 | `POST /api/v1/devices/bind`、`POST /api/v1/devices/public-endpoint`、`POST /api/v1/devices/public-endpoint/clear`、`GET /api/v1/device/overview`、`GET /api/v1/device/relay-status`、`GET /api/v1/caller/devices` |
 | 中继 | `POST /api/v1/relay/{heartbeat,traffic}`、`GET /api/v1/relay/nearest`、`GET /api/v1/relay/my`、`PATCH /api/v1/relay/my/{id}`、`GET /api/v1/public/relay-map`、`GET /api/v1/public/leaderboard?period=all|month` |
 | 公开 | `GET /api/v1/public/{site-config,stats,pages/{slug},announcements}` |
 | 公告 | `GET /api/v1/announcements`、`POST /api/v1/announcements/{id}/read` |

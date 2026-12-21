@@ -19,6 +19,8 @@ pub struct Config {
     pub x25519_secret: String,
     #[serde(default)]
     pub autostart: bool,
+    #[serde(default = "default_auto_update")]
+    pub auto_update: bool,
     #[serde(default)]
     pub relay_enabled: bool,
     #[serde(default)]
@@ -56,6 +58,9 @@ pub struct Config {
 fn default_relay_port() -> u16 {
     19900
 }
+fn default_auto_update() -> bool {
+    true
+}
 fn default_panel_port() -> u16 {
     19800
 }
@@ -82,6 +87,7 @@ impl Default for Config {
             ed25519_secret: String::new(),
             x25519_secret: String::new(),
             autostart: true,
+            auto_update: true,
             relay_enabled: false,
             relay_limit_mbps: 0.0,
             relay_node_name: String::new(),
@@ -135,6 +141,11 @@ pub fn logs_dir() -> PathBuf {
 
 pub fn pid_path() -> PathBuf {
     home_dir().join("agentlink.pid")
+}
+
+/// Exclusive lock held by the running daemon for its whole lifetime.
+pub fn lock_path() -> PathBuf {
+    home_dir().join("agentlink.lock")
 }
 
 pub fn ensure_home() -> std::io::Result<()> {

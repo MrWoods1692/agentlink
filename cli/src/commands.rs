@@ -1,6 +1,7 @@
 use dialoguer::{Confirm, Input};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
+use std::path::Path;
 use std::time::Duration;
 
 use crate::config;
@@ -9,17 +10,21 @@ use crate::crypto::Identity as CryptoIdentity;
 use crate::proc as sysproc;
 
 pub fn pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
     #[cfg(target_os = "windows")]
     {
+        // Do not filter by image name: after an in-place update the previous process may run from
+        // `agentlink.old.exe`, and a restarted/exiting helper can have a versioned name.
         let out = std::process::Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {}", pid), "/FI", "IMAGENAME eq agentlink.exe", "/NH", "/FO", "CSV"])
+            .args(["/FI", &format!("PID eq {}", pid), "/NH", "/FO", "CSV"])
             .output();
         return out.map(|o| {
             let stdout = String::from_utf8_lossy(&o.stdout);
             stdout.lines().any(|line| {
-                let mut fields = line.split("\",\"");
-                fields.next().map(|s| s.trim_matches('"').eq_ignore_ascii_case("agentlink.exe")).unwrap_or(false)
-                    && fields.next().map(|s| s.trim_matches('"') == pid.to_string()).unwrap_or(false)
+                let cols: Vec<&str> = line.split("\",\"").collect();
+                cols.len() >= 2 && cols[1].trim_matches('"').trim() == pid.to_string()
             })
         }).unwrap_or(false);
     }
@@ -39,8 +44,7 @@ pub fn read_pid() -> Option<u32> {
         .and_then(|s| s.trim().parse().ok())
 }
 
-pub fn spawn_daemon() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+pub fn spawn_daemon_exe(exe: &Path) -> Result<(), String> {
     let mut cmd = std::process::Command::new(exe);
     cmd.arg("run");
     cmd.stdin(std::process::Stdio::null());
@@ -52,8 +56,18 @@ pub fn spawn_daemon() -> Result<(), String> {
         // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: detach from the caller console so `agentlink start` returns immediately.
         cmd.creation_flags(0x00000008 | 0x00000200);
     }
-    cmd.spawn().map_err(|e| format!("启动守护进程失败: {}", e))?;
-    Ok(())
+    cmd.spawn().map(|_| ()).map_err(|e| format!("启动守护进程失败: {}", e))
+}
+
+pub fn spawn_daemon() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = if cfg!(windows) {
+        let s = exe.to_string_lossy();
+        s.strip_prefix(r"\\?\").map(std::path::PathBuf::from).unwrap_or(exe)
+    } else {
+        exe
+    };
+    spawn_daemon_exe(&exe)
 }
 
 fn parse_rate(input: &str) -> Result<f64, String> {
@@ -82,7 +96,7 @@ fn parse_rate(input: &str) -> Result<f64, String> {
     Ok(n)
 }
 
-fn print_api_error(status: u16, body: &Value) -> String {
+pub fn print_api_error(status: u16, body: &Value) -> String {
     let code = body.get("error").and_then(|v| v.as_str()).unwrap_or("ERROR");
     let msg = body.get("message").and_then(|v| v.as_str()).unwrap_or("请求失败");
     if code == "ACCOUNT_BANNED" {
@@ -98,6 +112,8 @@ fn print_api_error(status: u16, body: &Value) -> String {
         "ACL_SIGNATURE_EXPIRED" => format!("[{} {}] {}：请检查本机时间同步", status, code, msg),
         "DEVICE_OFFLINE" => format!("[{} {}] {}：目标设备当前离线", status, code, msg),
         "INVALID_KEY" => format!("[{} {}] {}：请检查目标 Key 是否为最新", status, code, msg),
+        "TARGET_NOT_FOUND" => format!("[{} {}] {}：请运行 agentlink devices 查看同账号可用设备", status, code, msg),
+        "TARGET_AMBIGUOUS" => format!("[{} {}] {}：请使用完整 key_id 或设备备注作为 --target", status, code, msg),
         _ => format!("[{} {}] {}", status, code, msg),
     }
 }
@@ -263,8 +279,37 @@ pub async fn cmd_setup(opts: SetupOpts) -> Result<(), String> {
     println!("  [✓] 设备指纹: {}…", &cfg.machine_fingerprint[..16.min(cfg.machine_fingerprint.len())]);
     println!("  [✓] 公钥: {}…", &identity.verify_b64()[..16.min(identity.verify_b64().len())]);
     println!("  [✓] 中继贡献: {}", if cfg.relay_enabled { format!("已开启，上限 {}", if cfg.relay_limit_mbps > 0.0 { format!("{} Mbps", cfg.relay_limit_mbps) } else { "不限速".into() }) } else { "未开启".into() });
+    println!("  [✓] 自动更新: {}", if cfg.auto_update { "已开启（后台自动检查并安装新版本）" } else { "已关闭" });
+    // Show other same-account machines this newly bound device may operate right away.
+    if let Ok(data) = crate::targets::fetch_devices(&cfg, &identity).await {
+        let devices = data.get("devices").and_then(Value::as_array).cloned().unwrap_or_default();
+        let allowed_remote: Vec<&Value> = devices
+            .iter()
+            .filter(|d| {
+                !d.get("is_self").and_then(Value::as_bool).unwrap_or(false)
+                    && d.get("allowed").and_then(Value::as_bool).unwrap_or(false)
+            })
+            .collect();
+        if allowed_remote.is_empty() {
+            println!("  [i] 同账号可操作设备: 暂无其他已允许的机器（可在控制台添加设备并配置 ACL）");
+        } else {
+            let names: Vec<String> = allowed_remote
+                .iter()
+                .map(|d| {
+                    format!(
+                        "{}{}",
+                        d.get("name").and_then(Value::as_str).unwrap_or("未命名设备"),
+                        if d.get("online").and_then(Value::as_bool).unwrap_or(false) { " [在线]" } else { " [离线]" }
+                    )
+                })
+                .collect();
+            println!("  [✓] 同账号可操作设备: {} 台 — {}", allowed_remote.len(), names.join("、"));
+        }
+    }
     println!("\n  下一步:");
     println!("    agentlink start          启动后台守护进程");
+    println!("    agentlink devices        查看同账号允许操作的机器");
+    println!("    agentlink exec --cmd \"...\"  向同账号在线设备执行命令（多台时加 --target）");
     println!("    agentlink panel --open   打开本地管理面板 (http://127.0.0.1:{})", cfg.panel_port);
     println!("    agentlink status         查看设备在线状态与公告\n");
     Ok(())
@@ -280,11 +325,9 @@ pub fn cmd_start() -> Result<(), String> {
         return Err("尚未初始化，请先运行 agentlink setup".into());
     }
     config::ensure_home().map_err(|e| e.to_string())?;
-    if let Some(pid) = read_pid() {
-        if pid_alive(pid) {
-            println!("AgentLink 守护进程已在运行 (PID {})", pid);
-            return Ok(());
-        }
+    if let Some(pid) = crate::update::running_daemon_pid() {
+        println!("AgentLink 守护进程已在运行 (PID {})", pid);
+        return Ok(());
     }
     spawn_daemon()?;
     let mut started = None;
@@ -309,15 +352,11 @@ pub fn cmd_start() -> Result<(), String> {
 }
 
 pub fn cmd_stop() -> Result<(), String> {
-    let Some(pid) = read_pid() else {
+    let Some(pid) = crate::update::running_daemon_pid() else {
+        let _ = std::fs::remove_file(config::pid_path());
         println!("AgentLink 守护进程未在运行");
         return Ok(());
     };
-    if !pid_alive(pid) {
-        let _ = std::fs::remove_file(config::pid_path());
-        println!("未发现运行中的守护进程（已清理过期 PID 文件）");
-        return Ok(());
-    }
     #[cfg(target_os = "windows")]
     {
         let output = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).output().map_err(|e| format!("停止进程失败: {}", e))?;
@@ -341,10 +380,34 @@ pub fn cmd_stop() -> Result<(), String> {
     Ok(())
 }
 
-pub async fn cmd_status() -> Result<(), String> {
+pub async fn cmd_status(target: Option<String>) -> Result<(), String> {
     let cfg = config::load_config();
     if cfg.key.is_empty() {
         return Err("尚未初始化，请先运行 agentlink setup".into());
+    }
+    if let Some(selector) = target {
+        if cfg.ed25519_secret.is_empty() {
+            return Err("尚未初始化调用端身份，请先运行 agentlink setup".into());
+        }
+        let identity = CryptoIdentity::from_config(&cfg.ed25519_secret, &cfg.x25519_secret)?;
+        let target = crate::targets::resolve_target(&cfg, &identity, Some(&selector)).await?;
+        let body = crate::targets::status_target(&cfg, &identity, &target).await?;
+        let device = body.get("device");
+        let online = body.get("online").and_then(Value::as_bool).unwrap_or(false);
+        println!("\n  AgentLink 目标设备状态");
+        println!("  ────────────────────────────────────────────");
+        println!("  目标设备    : {}", target.display_name());
+        println!("  在线状态    : {}", if online { "在线" } else { "离线" });
+        println!("  ACL 模式    : {}", body.get("acl_mode").and_then(Value::as_str).unwrap_or("unknown"));
+        if let Some(d) = device.filter(|d| !d.is_null()) {
+            println!("  主机名      : {}", d.get("hostname").and_then(Value::as_str).unwrap_or("-"));
+            println!("  设备类型    : {}", d.get("device_type").and_then(Value::as_str).unwrap_or("-"));
+            println!("  操作系统    : {}", d.get("os_info").and_then(Value::as_str).unwrap_or("-"));
+            println!("  链路类型    : {}", d.get("current_route").and_then(Value::as_str).unwrap_or("-"));
+            println!("  最后心跳    : {}", d.get("last_seen_at").and_then(Value::as_str).unwrap_or("-"));
+        }
+        println!("  ────────────────────────────────────────────\n");
+        return Ok(());
     }
     println!("\n  AgentLink 状态");
     println!("  ────────────────────────────────────────────");
@@ -360,6 +423,7 @@ pub async fn cmd_status() -> Result<(), String> {
     println!("  网络模式    : 本机直连");
     println!("  中继贡献    : {}", if cfg.relay_enabled { format!("开启 · 上限 {}", if cfg.relay_limit_mbps > 0.0 { format!("{} Mbps", cfg.relay_limit_mbps) } else { "不限速".into() }) } else { "关闭".into() });
     println!("  开机自启    : {}", if cfg.autostart { "已启用" } else { "未启用" });
+    println!("  自动更新    : {}", if cfg.auto_update { "已开启" } else { "已关闭" });
 
     let client = sysproc::build_http_client(&cfg);
     let base = config::server_http_base(&cfg);
@@ -389,9 +453,45 @@ pub async fn cmd_status() -> Result<(), String> {
     Ok(())
 }
 
+fn acquire_daemon_lock() -> Result<std::fs::File, Option<u32>> {
+    let path = config::lock_path();
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(|_| None)?;
+    match file.try_lock() {
+        Ok(()) => {
+            let _ = file.set_len(0);
+            let _ = file.seek(SeekFrom::Start(0));
+            let _ = write!(&file, "{}", std::process::id());
+            let _ = file.flush();
+            Ok(file)
+        }
+        Err(_) => {
+            let pid = std::fs::read_to_string(&path).ok().and_then(|s| s.trim().parse::<u32>().ok());
+            Err(pid)
+        }
+    }
+}
+
 pub async fn cmd_run() -> Result<(), String> {
     config::ensure_home().map_err(|e| e.to_string())?;
     let cfg = config::load_config();
+    // Single-instance guard: a second daemon for the same AGENTLINK_HOME exits instead of fighting over
+    // the panel port, pid file and encrypted device websocket.
+    let _lock = match acquire_daemon_lock() {
+        Ok(lock) => lock,
+        Err(pid) => {
+            match pid {
+                Some(pid) => println!("AgentLink 守护进程已在运行 (PID {})，本次启动已退出", pid),
+                None => println!("AgentLink 守护进程已在运行，本次启动已退出"),
+            }
+            return Ok(());
+        }
+    };
+    crate::update::cleanup_stale_files();
     let ctx = Ctx::new(cfg, config::logs_dir());
     let pid = std::process::id();
     let _ = std::fs::write(config::pid_path(), pid.to_string());
@@ -403,16 +503,7 @@ pub async fn cmd_run() -> Result<(), String> {
 }
 
 pub fn restart_after_exit(pid: u32) {
-    for _ in 0..300 {
-        if !pid_alive(pid) {
-            if let Err(e) = spawn_daemon() {
-                eprintln!("重启守护进程失败: {}", e);
-            }
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    eprintln!("重启取消：原守护进程未在 60 秒内退出 (PID {})", pid);
+    crate::update::legacy_restart_after_exit(pid);
 }
 
 // ---------------------------------------------------------------------------
@@ -722,46 +813,92 @@ pub async fn cmd_public_endpoint(action: &str, host: Option<String>, external_po
 }
 
 // ---------------------------------------------------------------------------
-// exec
+// devices / exec
 // ---------------------------------------------------------------------------
 
-pub async fn cmd_exec(target: String, cmd: String, cwd: Option<String>, timeout: Option<i64>) -> Result<(), String> {
+pub async fn cmd_devices(json_out: bool) -> Result<(), String> {
     let cfg = config::load_config();
     if cfg.key.is_empty() || cfg.ed25519_secret.is_empty() {
         return Err("尚未初始化，请先运行 agentlink setup".into());
     }
     let identity = CryptoIdentity::from_config(&cfg.ed25519_secret, &cfg.x25519_secret)?;
-    let ts = chrono::Utc::now().timestamp().to_string();
-    let nonce = config::random_hex(16);
-    let sig = identity.sign_b64(format!("{}:{}", ts, nonce).as_bytes());
-    let client = sysproc::build_http_client(&cfg);
-    let base = config::server_http_base(&cfg);
-    let body = json!({
-        "key": target,
-        "command": cmd,
-        "cwd": cwd,
-        "timeout_sec": timeout.unwrap_or(60),
-    });
-    let resp = client
-        .post(format!("{}/api/v1/agent/exec", base))
-        .header("X-Agent-Key", &target)
-        .header("X-Caller-Key", &cfg.key)
-        .header("X-Timestamp", &ts)
-        .header("X-Nonce", &nonce)
-        .header("X-Signature", &sig)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("请求控制面失败: {}", e))?;
-    let status = resp.status();
-    let v: Value = resp.json().await.unwrap_or(json!({}));
-    if !status.is_success() {
-        let msg = print_api_error(status.as_u16(), &v);
+    let data = crate::targets::fetch_devices(&cfg, &identity).await?;
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".into()));
+        return Ok(());
+    }
+    let devices = data.get("devices").and_then(Value::as_array).cloned().unwrap_or_default();
+    let caller = data.get("caller").cloned().unwrap_or(json!({}));
+    println!("\n  AgentLink 同账号设备（当前设备: {}）", caller.get("hostname").and_then(Value::as_str).unwrap_or(&cfg.device_id));
+    println!("  ────────────────────────────────────────────────────────────────────────────────");
+    println!("  {:<4} {:<20} {:<18} {:<10} {:<10} {}", "#", "名称 / 主机名", "Key ID", "在线", "可操作", "ACL");
+    let mut allowed_online = 0usize;
+    let mut allowed_total = 0usize;
+    for (i, d) in devices.iter().enumerate() {
+        let name = d.get("name").and_then(Value::as_str).unwrap_or("-");
+        let host = d.get("hostname").and_then(Value::as_str).unwrap_or("");
+        let key_id = d.get("key_id").and_then(Value::as_str).unwrap_or("-");
+        let online = d.get("online").and_then(Value::as_bool).unwrap_or(false);
+        let allowed = d.get("allowed").and_then(Value::as_bool).unwrap_or(false);
+        let is_self = d.get("is_self").and_then(Value::as_bool).unwrap_or(false);
+        let acl = d.get("acl_mode").and_then(Value::as_str).unwrap_or("-");
+        let display = if is_self {
+            format!("{} (本机)", name)
+        } else if host.is_empty() || host == name {
+            name.to_string()
+        } else {
+            format!("{} / {}", name, host)
+        };
+        let allowed_text = if is_self {
+            "本机".to_string()
+        } else if allowed && online {
+            allowed_online += 1;
+            allowed_total += 1;
+            "允许".to_string()
+        } else if allowed {
+            allowed_total += 1;
+            "允许·离线".to_string()
+        } else {
+            "未授权".to_string()
+        };
+        println!(
+            "  {:<4} {:<20} {:<18} {:<10} {:<10} {}",
+            i + 1,
+            display,
+            key_id,
+            if online { "在线" } else { "离线" },
+            allowed_text,
+            if acl == "allow_list" { "白名单" } else { "允许全部" }
+        );
+    }
+    println!("  ────────────────────────────────────────────────────────────────────────────────");
+    println!(
+        "  共 {} 台设备 · 允许当前设备操作 {} 台（在线 {} 台） · 自动更新: {}",
+        devices.len(),
+        allowed_total,
+        allowed_online,
+        if cfg.auto_update { "已开启" } else { "已关闭" }
+    );
+    println!("  远程执行: agentlink exec --target <名称|Key ID> --cmd \"<命令>\"（仅一台在线可用时可省略 --target）\n");
+    Ok(())
+}
+
+pub async fn cmd_exec(target: Option<String>, cmd: String, cwd: Option<String>, timeout: Option<i64>) -> Result<(), String> {
+    let cfg = config::load_config();
+    if cfg.key.is_empty() || cfg.ed25519_secret.is_empty() {
+        return Err("尚未初始化，请先运行 agentlink setup".into());
+    }
+    let identity = CryptoIdentity::from_config(&cfg.ed25519_secret, &cfg.x25519_secret)?;
+    let resolved = crate::targets::resolve_target(&cfg, &identity, target.as_deref()).await?;
+    let timeout_sec = timeout.unwrap_or(60);
+    let (status, v) = crate::targets::exec_target(&cfg, &identity, &resolved, &cmd, cwd.as_deref(), timeout_sec).await?;
+    if !(200..300).contains(&status) {
+        let msg = print_api_error(status, &v);
         crate::logs::acl(&config::logs_dir(), cfg.log_max_mb, json!({
             "event": "exec_blocked",
-            "status": status.as_u16(),
+            "status": status,
             "error": v.get("error"),
-            "target": config::mask_key(&target),
+            "target": resolved.masked(),
             "message": v.get("message"),
         }));
         return Err(msg);
@@ -777,11 +914,11 @@ pub async fn cmd_exec(target: String, cmd: String, cwd: Option<String>, timeout:
         eprint!("{}", stderr);
     }
     let _ = std::io::stdout().flush();
-    eprintln!("[agentlink] route={} exit_code={} duration={}ms request_id={}", route, exit_code, duration_ms, request_id);
+    eprintln!("[agentlink] target={} route={} exit_code={} duration={}ms request_id={}", resolved.masked(), route, exit_code, duration_ms, request_id);
     crate::logs::shell(&config::logs_dir(), cfg.log_max_mb, json!({
         "event": "exec_remote",
         "request_id": request_id,
-        "target": config::mask_key(&target),
+        "target": resolved.masked(),
         "command": if cmd.chars().count() > 300 { cmd.chars().take(300).collect::<String>() } else { cmd.clone() },
         "exit_code": exit_code,
         "route": route,
@@ -837,13 +974,55 @@ pub fn cmd_panel(open: bool, port: Option<u16>) -> Result<(), String> {
     Ok(())
 }
 
-pub async fn cmd_update() -> Result<(), String> {
-    let cfg = config::load_config();
+pub struct UpdateOpts {
+    pub check: bool,
+    pub auto: Option<String>,
+}
+
+pub async fn cmd_update(opts: UpdateOpts) -> Result<(), String> {
+    let mut cfg = config::load_config();
+    if let Some(auto) = opts.auto {
+        let enable = match auto.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "1" | "enable" | "开启" => true,
+            "off" | "false" | "0" | "disable" | "关闭" => false,
+            _ => return Err("用法: agentlink update --auto <on|off>".into()),
+        };
+        cfg.auto_update = enable;
+        config::save_config(&cfg)?;
+        println!(
+            "自动更新已{}（守护进程将按周期自动检查并安装新版本{}）",
+            if enable { "开启" } else { "关闭" },
+            if enable { "；正在运行的守护进程将在下一轮检查时生效" } else { "" }
+        );
+        return Ok(());
+    }
     let release = crate::update::check(&cfg).await?;
-    println!("当前版本: v{} · 最新版本: v{}", release.current, release.latest);
-    if !release.available { println!("已是最新版本，无需更新"); return Ok(()); }
-    println!("正在自动更新，完成后将重启后台服务…");
-    crate::update::install(&cfg, &release).await?;
-    println!("[✓] 更新已安装，守护进程即将重启");
+    let latest_display = if release.latest.is_empty() { "-".to_string() } else { release.latest.clone() };
+    println!("当前版本: v{} · 最新版本: v{}", release.current, latest_display);
+    if opts.check {
+        if release.available {
+            println!("发现新版本 v{}", release.latest);
+            if !release.download_url.is_empty() {
+                println!("下载地址: {}", release.download_url);
+            }
+        } else {
+            println!("已是最新版本，无需更新");
+        }
+        return Ok(());
+    }
+    if !release.available {
+        println!("已是最新版本，无需更新");
+        return Ok(());
+    }
+    println!("正在下载并校验 v{} …", release.latest);
+    if !release.download_url.is_empty() {
+        println!("下载地址: {}", release.download_url);
+    }
+    let result = crate::update::install(&cfg, &release, crate::update::UpdateOrigin::Cli).await?;
+    if result.restarted {
+        println!("[✓] 更新已安装为 v{}，守护进程已使用新版本重启", result.version);
+    } else {
+        println!("[✓] 更新已安装为 v{}（守护进程未在运行，可执行 agentlink start 启动）", result.version);
+    }
     Ok(())
 }

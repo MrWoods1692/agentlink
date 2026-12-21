@@ -8,7 +8,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::Row;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use crate::auth::{check_user_banned, AuthUser};
@@ -23,6 +23,7 @@ pub fn agent_routes() -> Router<AppState> {
         .route("/api/v1/agent/status", get(agent_status))
         .route("/api/v1/agent/pty", get(agent_pty_ws))
         .route("/api/v1/agent/terminals", get(agent_terminals))
+        .route("/api/v1/caller/devices", get(caller_devices))
 }
 
 #[derive(Deserialize)]
@@ -36,6 +37,12 @@ pub struct ExecBody {
     pub timeout_sec: Option<i64>,
     #[serde(default)]
     pub env: HashMap<String, String>,
+    /// Same-account target selection for signed callers (no plain target key required).
+    #[serde(default, alias = "key_id")]
+    pub target_key_id: String,
+    /// Same-account target selector: key_id, device_id, hostname or remark.
+    #[serde(default)]
+    pub target: String,
 }
 
 /// Two devices are considered on the same LAN when their private IPv4 addresses share a /24 prefix.
@@ -97,26 +104,256 @@ async fn verify_caller(state: &AppState, headers: &HeaderMap) -> ApiResult<Calle
     Ok(CallerInfo { key: auth, device_pubkey: pubkey, lan_ips })
 }
 
-async fn resolve_target(state: &AppState, plain_key: &str) -> ApiResult<(KeyAuth, sqlx::sqlite::SqliteRow)> {
-    let auth = find_key_by_plain(&state.pool, plain_key)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| ApiError::unauthorized("INVALID_KEY", "Key 不存在或已失效"))?;
-    check_user_banned(&state.pool, &auth.user_id).await?;
+fn caller_headers_present(headers: &HeaderMap) -> bool {
+    header_str(headers, "x-caller-key").is_some() || header_str(headers, "x-caller-key-id").is_some()
+}
+
+async fn load_device_row(state: &AppState, key_id: &str) -> ApiResult<sqlx::sqlite::SqliteRow> {
     let device = sqlx::query(
         "SELECT id, hostname, device_type, os_info, hw_spec_json, metrics_json, metrics_at, is_online, last_seen_at,
                 nat_type, lan_ips, public_ip, current_route, custom_public_host, custom_public_port, local_listen_port,
                 public_endpoint_verified, machine_fingerprint
          FROM devices WHERE key_id = ?",
     )
-    .bind(&auth.key_id)
+    .bind(key_id)
     .fetch_optional(&state.pool)
     .await
     .map_err(|e| ApiError::internal(e.to_string()))?;
-    let Some(device) = device else {
-        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "DEVICE_OFFLINE", "目标设备尚未接入"));
-    };
+    device.ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "DEVICE_OFFLINE", "目标设备尚未接入"))
+}
+
+async fn resolve_target(state: &AppState, plain_key: &str) -> ApiResult<(KeyAuth, sqlx::sqlite::SqliteRow)> {
+    let auth = find_key_by_plain(&state.pool, plain_key)
+        .await
+        .map_err(|e| ApiError::internal(e.to_string()))?
+        .ok_or_else(|| ApiError::unauthorized("INVALID_KEY", "Key 不存在或已失效"))?;
+    check_user_banned(&state.pool, &auth.user_id).await?;
+    let device = load_device_row(state, &auth.key_id).await?;
     Ok((auth, device))
+}
+
+#[derive(Clone)]
+struct TargetCandidate {
+    key_id: String,
+    user_id: String,
+    acl_mode: String,
+    key_status: String,
+    device_id: String,
+    hostname: String,
+    remark: String,
+}
+
+/// Resolve a same-account target device by key_id, device_id, hostname or remark using the signed caller identity.
+/// A caller may only select devices that belong to its own account.
+async fn select_same_account_target(
+    state: &AppState,
+    caller: &CallerInfo,
+    selector: &str,
+) -> ApiResult<(KeyAuth, sqlx::sqlite::SqliteRow)> {
+    let sel = selector.trim();
+    if sel.is_empty() {
+        return Err(ApiError::bad_request("TARGET_REQUIRED", "缺少目标设备"));
+    }
+    let rows = sqlx::query(
+        "SELECT k.id AS key_id, k.user_id, k.acl_mode, k.status AS key_status, k.remark,
+                d.id AS device_id, d.hostname
+         FROM device_keys k JOIN devices d ON d.key_id = k.id
+         WHERE k.user_id = ? ORDER BY k.created_at ASC",
+    )
+    .bind(&caller.key.user_id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?;
+    if rows.is_empty() {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "TARGET_NOT_FOUND", "当前账号下还没有已绑定的设备"));
+    }
+    let items: Vec<TargetCandidate> = rows
+        .iter()
+        .map(|r| TargetCandidate {
+            key_id: r.get("key_id"),
+            user_id: r.get("user_id"),
+            acl_mode: r.get("acl_mode"),
+            key_status: r.get("key_status"),
+            device_id: r.get("device_id"),
+            hostname: r.get::<Option<String>, _>("hostname").unwrap_or_default(),
+            remark: r.get::<Option<String>, _>("remark").unwrap_or_default(),
+        })
+        .collect();
+    let sel_lower = sel.to_lowercase();
+    let pick = |pred: &dyn Fn(&TargetCandidate) -> bool| -> Vec<usize> {
+        items.iter().enumerate().filter(|(_, c)| pred(c)).map(|(i, _)| i).collect()
+    };
+    let by_key = pick(&|c| c.key_id == sel);
+    let by_device = pick(&|c| c.device_id == sel);
+    let by_host = pick(&|c| !c.hostname.is_empty() && c.hostname.to_lowercase() == sel_lower);
+    let by_remark = pick(&|c| !c.remark.is_empty() && c.remark.to_lowercase() == sel_lower);
+    let chosen = if !by_key.is_empty() {
+        by_key
+    } else if !by_device.is_empty() {
+        by_device
+    } else if !by_host.is_empty() {
+        by_host
+    } else if !by_remark.is_empty() {
+        by_remark
+    } else {
+        pick(&|c| {
+            c.key_id.to_lowercase().starts_with(&sel_lower)
+                || c.device_id.to_lowercase().starts_with(&sel_lower)
+                || (!c.hostname.is_empty() && c.hostname.to_lowercase().starts_with(&sel_lower))
+                || (!c.remark.is_empty() && c.remark.to_lowercase().starts_with(&sel_lower))
+        })
+    };
+    let chosen = match chosen.len() {
+        1 => items[chosen[0]].clone(),
+        0 => {
+            let names: Vec<String> = items
+                .iter()
+                .map(|c| format!("{} ({})", if c.remark.is_empty() { &c.hostname } else { &c.remark }, c.key_id))
+                .collect();
+            return Err(ApiError::new(
+                StatusCode::NOT_FOUND,
+                "TARGET_NOT_FOUND",
+                format!("同账号下未找到匹配「{}」的设备；可用设备：{}", sel, names.join("、")),
+            ));
+        }
+        _ => {
+            let names: Vec<String> = chosen
+                .iter()
+                .map(|i| {
+                    let c = &items[*i];
+                    format!("{} ({})", if c.remark.is_empty() { &c.hostname } else { &c.remark }, c.key_id)
+                })
+                .collect();
+            return Err(ApiError::bad_request(
+                "TARGET_AMBIGUOUS",
+                format!("「{}」匹配到多台设备：{}；请使用完整的 key_id 或 --target 精确指定", sel, names.join("、")),
+            ));
+        }
+    };
+    let target = KeyAuth {
+        key_id: chosen.key_id,
+        user_id: chosen.user_id,
+        key_plain: String::new(),
+        device_id: Some(chosen.device_id),
+        device_pubkey: None,
+        box_pubkey: None,
+        acl_mode: chosen.acl_mode,
+        key_status: chosen.key_status,
+    };
+    let device = load_device_row(state, &target.key_id).await?;
+    Ok((target, device))
+}
+
+async fn ensure_acl_allows(state: &AppState, target: &KeyAuth, caller: &CallerInfo) -> ApiResult<()> {
+    if target.acl_mode != "allow_list" {
+        return Ok(());
+    }
+    let allowed: Option<(String,)> = sqlx::query_as(
+        "SELECT id FROM key_acl_rules WHERE target_key_id = ? AND allowed_caller_key_id = ?",
+    )
+    .bind(&target.key_id)
+    .bind(&caller.key.key_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?;
+    if allowed.is_none() {
+        audit(
+            &state.pool,
+            Some(&caller.key.user_id),
+            "acl.denied",
+            Some("key"),
+            Some(&target.key_id),
+            "api",
+            json!({"caller_key_id": caller.key.key_id}),
+        )
+        .await;
+        return Err(ApiError::forbidden(
+            "ACL_KEY_DENIED",
+            "当前调用端不在目标设备的允许列表中，请在控制台设备 ACL 白名单中添加本机 Key",
+        ));
+    }
+    Ok(())
+}
+
+/// List devices that belong to the signed caller's account and mark which ones permit this caller.
+async fn caller_devices(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Json<Value>> {
+    let caller = verify_caller(&state, &headers).await?;
+    let rows = sqlx::query(
+        "SELECT k.id AS key_id, k.remark, k.acl_mode, k.key_prefix, k.key_last4, k.created_at,
+                d.id AS device_id, d.hostname, d.device_type, d.os_info, d.is_online, d.last_seen_at,
+                d.current_route, d.nat_type
+         FROM device_keys k JOIN devices d ON d.key_id = k.id
+         WHERE k.user_id = ? ORDER BY k.created_at ASC",
+    )
+    .bind(&caller.key.user_id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?;
+    let online_ids: HashSet<String> = state.hub.devices.lock().await.keys().cloned().collect();
+    let cutoff = (chrono::Utc::now() - chrono::Duration::seconds(45)).to_rfc3339();
+    let mut devices = Vec::new();
+    let mut self_info = json!({
+        "key_id": caller.key.key_id,
+        "device_id": Value::Null,
+        "hostname": "",
+        "remark": "",
+    });
+    for r in &rows {
+        let key_id: String = r.get("key_id");
+        let device_id: String = r.get("device_id");
+        let hostname: String = r.get::<Option<String>, _>("hostname").unwrap_or_default();
+        let remark: String = r.get::<Option<String>, _>("remark").unwrap_or_default();
+        let acl_mode: String = r.get("acl_mode");
+        let is_self = key_id == caller.key.key_id;
+        let whitelisted = if !is_self && acl_mode == "allow_list" {
+            let row: Option<(String,)> = sqlx::query_as(
+                "SELECT id FROM key_acl_rules WHERE target_key_id = ? AND allowed_caller_key_id = ?",
+            )
+            .bind(&key_id)
+            .bind(&caller.key.key_id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+            row.is_some()
+        } else {
+            false
+        };
+        let allowed = is_self || acl_mode != "allow_list" || whitelisted;
+        let last_seen: Option<String> = r.get("last_seen_at");
+        let fresh = last_seen.as_ref().map(|s| s.as_str() >= cutoff.as_str()).unwrap_or(false);
+        let online = online_ids.contains(&device_id) && fresh;
+        if is_self {
+            self_info = json!({
+                "key_id": key_id,
+                "device_id": device_id,
+                "hostname": hostname,
+                "remark": remark,
+            });
+        }
+        devices.push(json!({
+            "key_id": key_id,
+            "device_id": device_id,
+            "name": if !remark.is_empty() { remark.clone() } else if !hostname.is_empty() { hostname.clone() } else { "未命名设备".to_string() },
+            "remark": remark,
+            "hostname": hostname,
+            "device_type": r.get::<Option<String>, _>("device_type").unwrap_or_default(),
+            "os_info": r.get::<Option<String>, _>("os_info").unwrap_or_default(),
+            "online": online,
+            "last_seen_at": last_seen,
+            "current_route": r.get::<Option<String>, _>("current_route").unwrap_or_default(),
+            "nat_type": r.get::<Option<String>, _>("nat_type").unwrap_or_default(),
+            "acl_mode": acl_mode,
+            "allowed": allowed,
+            "is_self": is_self,
+            "key_display": format!("{}••••{}", r.get::<String, _>("key_prefix"), r.get::<String, _>("key_last4")),
+            "created_at": r.get::<String, _>("created_at"),
+        }));
+    }
+    Ok(Json(json!({
+        "caller": self_info,
+        "devices": devices,
+        "server_time": now(),
+    })))
 }
 
 pub async fn authorize_acl(
@@ -180,16 +417,37 @@ async fn agent_exec(
     Json(body): Json<ExecBody>,
 ) -> ApiResult<Json<Value>> {
     let ip = client_ip(&headers);
-    let plain_key = header_str(&headers, "x-agent-key")
-        .map(|s| s.to_string())
-        .filter(|s| !s.is_empty())
-        .or_else(|| if body.key.trim().is_empty() { None } else { Some(body.key.trim().to_string()) })
-        .ok_or_else(|| ApiError::unauthorized("INVALID_KEY", "缺少目标设备 Key"))?;
-    let (target, device_row) = resolve_target(&state, &plain_key).await?;
-    let caller = if header_str(&headers, "x-caller-key").is_some() || header_str(&headers, "x-caller-key-id").is_some() {
+    let caller = if caller_headers_present(&headers) {
         Some(verify_caller(&state, &headers).await?)
     } else {
         None
+    };
+    let plain_key = header_str(&headers, "x-agent-key")
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| if body.key.trim().is_empty() { None } else { Some(body.key.trim().to_string()) });
+    let (target, device_row) = if let Some(plain_key) = plain_key {
+        resolve_target(&state, &plain_key).await?
+    } else {
+        let selector = if !body.target_key_id.trim().is_empty() {
+            body.target_key_id.trim()
+        } else {
+            body.target.trim()
+        };
+        if selector.is_empty() {
+            return Err(if caller.is_some() {
+                ApiError::bad_request("TARGET_REQUIRED", "缺少目标设备：请提供 target_key_id 或 target（同账号设备 ID / 主机名 / 备注）")
+            } else {
+                ApiError::unauthorized("INVALID_KEY", "缺少目标设备 Key")
+            });
+        }
+        let Some(caller_ref) = caller.as_ref() else {
+            return Err(ApiError::forbidden(
+                "ACL_CLIENT_REQUIRED",
+                "按设备 ID 或名称调用需要已绑定的调用端身份签名，请先在本机运行 agentlink setup 绑定 Key",
+            ));
+        };
+        select_same_account_target(&state, caller_ref, selector).await?
     };
     let caller = authorize_acl(&state, &headers, &target, caller).await?;
 
@@ -306,6 +564,10 @@ async fn agent_exec(
 pub struct StatusQuery {
     #[serde(default)]
     pub key: String,
+    #[serde(default)]
+    pub key_id: Option<String>,
+    #[serde(default)]
+    pub target: Option<String>,
 }
 
 async fn agent_status(
@@ -316,13 +578,28 @@ async fn agent_status(
     let plain_key = header_str(&headers, "x-agent-key")
         .map(|s| s.to_string())
         .filter(|s| !s.is_empty())
-        .or_else(|| if q.key.trim().is_empty() { None } else { Some(q.key.trim().to_string()) })
-        .ok_or_else(|| ApiError::unauthorized("INVALID_KEY", "缺少目标设备 Key"))?;
-    let target = find_key_by_plain(&state.pool, &plain_key)
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| ApiError::unauthorized("INVALID_KEY", "Key 不存在或已失效"))?;
-    check_user_banned(&state.pool, &target.user_id).await?;
+        .or_else(|| if q.key.trim().is_empty() { None } else { Some(q.key.trim().to_string()) });
+    let selector = q
+        .key_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| q.target.as_deref().map(str::trim).filter(|s| !s.is_empty()));
+    let target = if let Some(plain_key) = plain_key {
+        let target = find_key_by_plain(&state.pool, &plain_key)
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .ok_or_else(|| ApiError::unauthorized("INVALID_KEY", "Key 不存在或已失效"))?;
+        check_user_banned(&state.pool, &target.user_id).await?;
+        target
+    } else if let Some(selector) = selector {
+        let caller = verify_caller(&state, &headers).await?;
+        let (target, _) = select_same_account_target(&state, &caller, selector).await?;
+        ensure_acl_allows(&state, &target, &caller).await?;
+        target
+    } else {
+        return Err(ApiError::unauthorized("INVALID_KEY", "缺少目标设备 Key"));
+    };
     let row = sqlx::query(
         "SELECT d.id, d.hostname, d.device_type, d.os_info, d.hw_spec_json, d.metrics_json, d.metrics_at, d.is_online,
                 d.last_seen_at, d.nat_type, d.current_route, d.public_ip, d.custom_public_host, d.public_endpoint_verified
@@ -374,6 +651,7 @@ async fn agent_status(
     Ok(Json(json!({
         "status": if !row_exists(&device_json) { "unbound" } else if online { "online" } else { "offline" },
         "online": online,
+        "key_id": target.key_id,
         "acl_mode": target.acl_mode,
         "device": device_json,
         "latest_announcement": latest_announcement.map(|(id, title, level)| json!({"id": id, "title": title, "level": level})),
@@ -391,6 +669,8 @@ pub struct PtyQuery {
     pub key_id: Option<String>,
     #[serde(default)]
     pub key: Option<String>,
+    #[serde(default)]
+    pub target: Option<String>,
     #[serde(default)]
     pub cols: Option<u16>,
     #[serde(default)]
@@ -604,6 +884,20 @@ async fn agent_terminals(
             return Err(ApiError::not_found("Key 不存在或无权访问"));
         }
         key_id
+    } else if caller_headers_present(&headers) && header_str(&headers, "x-agent-key").is_none() {
+        let selector = q
+            .key_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| q.target.as_deref().map(str::trim).filter(|s| !s.is_empty()));
+        let Some(selector) = selector else {
+            return Err(ApiError::bad_request("MISSING_KEY", "缺少 key_id 或 target 参数"));
+        };
+        let caller = verify_caller(&state, &headers).await?;
+        let (target, _) = select_same_account_target(&state, &caller, selector).await?;
+        ensure_acl_allows(&state, &target, &caller).await?;
+        target.key_id
     } else if let Some(plain) = header_str(&headers, "x-agent-key")
         .map(|s| s.to_string())
         .or_else(|| q.key.clone().filter(|s| !s.trim().is_empty()))

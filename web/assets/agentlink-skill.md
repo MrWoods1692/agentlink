@@ -9,19 +9,23 @@ description: 通过 AgentLink 远程操作已绑定的设备。当用户要求�
 
 ## 使用前确认
 
-- 已拿到目标设备的 Device Key（`al_live_...`），不要猜测或编造。
+- 本机已运行 `agentlink setup` 绑定身份后，可以用 `agentlink devices` 查看**同账号**下所有设备以及哪些机器允许当前设备操作（目标为 `allow_all`，或目标 ACL 白名单包含本机 Key）。
+- 目标可以直接用设备名称、主机名、备注或 `key_id` 指定，不需要用户的明文 Device Key；仅当同账号只有一台在线且允许的机器时可以省略 `--target`。
+- 同账号但 ACL 白名单未允许当前调用端的设备会被拒绝（`未授权` / `ACL_KEY_DENIED`），不要尝试绕过。
 - 需要远程执行时，优先使用调用端身份调用，不要要求用户把密钥粘贴到聊天里。
-- ACL 白名单已开启时，必须使用已部署 AgentLink 客户端的来源 Key；纯 HTTP 请求会被拒绝。
 
 ## 选择调用方式
 
 ### 1. 本机已有 AgentLink CLI（最推荐）
 
 ```bash
-agentlink exec --target al_live_目标Key --cmd "uptime && df -h" --timeout 60
+agentlink devices                                # 查看同账号设备及是否允许本机操作
+agentlink exec --target 构建机 --cmd "uptime && df -h" --timeout 60
+agentlink exec --cmd "df -h"                     # 只有一台在线且允许的机器时自动选择
 ```
 
 - 使用本机 `AGENTLINK_HOME` 中的调用端身份自动签名，可访问开启 ACL 白名单的设备。
+- `--target` 支持同账号设备的名称 / 主机名 / 备注 / `key_id`，也兼容直接传完整 `al_live_...` Device Key。
 - `--cmd` 可加 `--cwd /path` 和 `--timeout 60`。
 - 命令非零退出时 CLI 会返回该退出码，并打印 `exit_code`、`stdout`、`stderr` 与链路。
 
@@ -34,17 +38,20 @@ agentlink exec --target al_live_目标Key --cmd "uptime && df -h" --timeout 60
   "mcpServers": {
     "agentlink": {
       "command": "agentlink",
-      "args": ["mcp", "--target", "al_live_目标Key"]
+      "args": ["mcp"]
     }
   }
 }
 ```
 
-重启客户端后你会获得三个工具：
+也可以固定默认目标：`"args": ["mcp", "--target", "构建机"]`（支持名称或完整 Device Key）。
 
-- `agentlink_exec`：在目标设备执行非交互式 Shell 命令，参数 `command`、可选 `cwd`、`timeout_sec`（默认 60）。
-- `agentlink_status`：查看设备在线状态、主机、访问控制模式与心跳。
-- `agentlink_terminals`：列出目标设备上可用的交互式终端，供后续连接使用。
+重启客户端后你会获得四个工具：
+
+- `agentlink_devices`：列出同账号所有设备、在线状态与是否允许本机操作。
+- `agentlink_exec`：在目标设备执行非交互式 Shell 命令，参数 `command`、可选 `target`、`cwd`、`timeout_sec`（默认 60）。
+- `agentlink_status`：查看目标设备在线状态、主机、访问控制模式与心跳，可选 `target`。
+- `agentlink_terminals`：列出目标设备上可用的交互式终端，可选 `target`。
 
 Windows 中如果 `agentlink` 不在 PATH，请把 `command` 换成 `agentlink.exe` 的完整路径。
 如果客户端不继承用户环境变量，可在 `args` 中使用 `--server https://你的控制面地址`，或先运行 `agentlink setup` 写入配置。
@@ -74,6 +81,7 @@ curl -X POST https://你的控制面/api/v1/agent/exec \
 | 返回 | 处理 |
 | --- | --- |
 | `401 INVALID_KEY` | 目标 Key 无效或已被删除，请用户核对。 |
+| `404 TARGET_NOT_FOUND` / `400 TARGET_AMBIGUOUS` | 同账号下目标不存在或匹配到多台设备；运行 `agentlink devices` 后使用完整 `key_id` 指定 `--target`。 |
 | `403 ACCOUNT_BANNED` | 账号被封禁，停止重试，告知用户联系站点管理员（消息中会给出邮箱）。 |
 | `403 ACL_CLIENT_REQUIRED` / `403 ACL_KEY_DENIED` | 设备开启了来源白名单；请使用已绑定的调用端 CLI/MCP，或让设备所有者在控制台 ACL 中添加当前调用端 Key。 |
 | `403 ACL_SIGNATURE_EXPIRED` / `ACL_NONCE_REPLAY` | 检查本机时间是否准确，然后重新发起一次调用。 |
@@ -85,7 +93,8 @@ curl -X POST https://你的控制面/api/v1/agent/exec \
 用户：“帮我看看服务器磁盘和内存还剩多少。”
 
 ```bash
-agentlink exec --target al_live_目标Key --cmd "df -h && free -h"
+agentlink devices
+agentlink exec --target 构建机 --cmd "df -h && free -h"
 ```
 
 然后用简洁中文汇报关键数字；如有任何命令退出码非零，同时说明失败部分。

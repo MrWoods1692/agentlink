@@ -36,7 +36,7 @@
       </section>
       <section class="doc-section">
         <h2>常用检查</h2>
-        ${code('agentlink status        # 绑定、在线状态与链路\nagentlink logs -n 100   # 查看本机日志\nagentlink update        # 检查并安装新版本', true)}
+        ${code('agentlink status        # 绑定、在线状态与链路\nagentlink devices       # 同账号允许操作的机器\nagentlink logs -n 100   # 查看本机日志\nagentlink update --check # 检查新版本 / agentlink update 安装', true)}
         <p>需要帮助？可以查看<a href="#/docs/cli">CLI 命令</a>、<a href="#/docs/mcp">MCP 接入</a>，或在<a href="#/about">关于页面</a>联系管理员。</p>
       </section>`,
 
@@ -54,13 +54,14 @@
           <tr><td>${code('agentlink status')}</td><td>查看绑定、在线状态、链路与开机自启状态</td></tr>
           <tr><td>${code('agentlink logs -n 100')}</td><td>查看本地日志，可加 <code>--type shell|acl|relay|system</code> 与 <code>--follow</code></td></tr>
           <tr><td>${code('agentlink panel --open')}</td><td>打开本机管理面板（默认 127.0.0.1:19800）</td></tr>
-          <tr><td>${code('agentlink update')}</td><td>从官方地址检查并安装新版本</td></tr>
+          <tr><td>${code('agentlink devices [--json]')}</td><td>列出同账号设备、在线状态以及是否允许当前设备操作</td></tr>
+          <tr><td>${code('agentlink update [--check] [--auto on|off]')}</td><td>检查并安装新版本；默认开启后台自动更新，可查看或关闭</td></tr>
         </tbody></table></div>
       </section>
       <section class="doc-section">
         <h2>远程执行</h2>
-        ${code('agentlink exec --target al_live_设备Key --cmd "uptime && df -h" --cwd /tmp --timeout 60', true)}
-        <p>本机已绑定的调用端会自动发起 Ed25519 签名，因此可访问开启来源白名单（ACL）的设备。命令非零退出时 CLI 会返回对应退出码。</p>
+        ${code('agentlink devices\nagentlink exec --target 构建机 --cmd "uptime && df -h" --cwd /tmp --timeout 60\nagentlink exec --cmd "df -h"   # 仅一台在线且允许的机器时自动选择', true)}
+        <p>运行 <code>agentlink setup</code> 绑定 Key 后，本机即成为同账号的已签名调用端：<code>agentlink devices</code> 会列出同账号设备，并标记哪些机器允许当前设备操作（目标为允许全部，或目标 ACL 白名单包含本机 Key）。<code>--target</code> 支持设备名称、主机名、备注或 <code>key_id</code>，也兼容完整的 <code>al_live_...</code> Device Key；未授权的目标会被客户端和服务端同时拒绝。</p>
       </section>
       <section class="doc-section">
         <h2>中继与网络</h2>
@@ -122,7 +123,7 @@
         <div class="doc-steps">
           <div class="doc-step"><span class="doc-step-no">01</span><h3>准备调用端</h3><p>在需要发起调用的机器上运行 <code>agentlink setup</code>，为其创建并绑定独立的调用端 Key。</p></div>
           <div class="doc-step"><span class="doc-step-no">02</span><h3>添加允许列表</h3><p>在控制台「访问控制」中选择目标设备与调用端 Key，保存后设备 ACL 模式变为 <code>allow_list</code>。</p></div>
-          <div class="doc-step"><span class="doc-step-no">03</span><h3>通过 CLI / MCP 调用</h3><p>调用端会自动在请求头携带 <code>X-Caller-Key</code>、<code>X-Timestamp</code>、<code>X-Nonce</code> 与 <code>X-Signature</code>。被允许后即可正常执行。</p></div>
+          <div class="doc-step"><span class="doc-step-no">03</span><h3>通过 CLI / MCP 调用</h3><p>调用端会自动在请求头携带 <code>X-Caller-Key</code>、<code>X-Timestamp</code>、<code>X-Nonce</code> 与 <code>X-Signature</code>。被允许后即可用 <code>agentlink exec --target 设备名</code> 或 MCP 直接操作同账号允许的机器。</p></div>
         </div>
         <div class="doc-note"><strong>注意：</strong>开启白名单后，纯 HTTP 调用（只带目标 Key）会被拒绝并返回 <code>ACL_CLIENT_REQUIRED</code>。如果设备所有者尚未添加你的调用端，请联系对方在控制台添加。</div>
       </section>
@@ -143,22 +144,23 @@
       </section>
       <section class="doc-section">
         <h2>1. 配置客户端</h2>
-        <p>在支持 stdio MCP 的客户端配置中加入以下服务器条目：</p>
-        ${code(JSON.stringify({ mcpServers: { agentlink: { command: 'agentlink', args: ['mcp', '--target', '<目标设备Key>'] } } }, null, 2), true)}
-        <p>Windows 中如果 <code>agentlink</code> 不在 PATH，请将 <code>command</code> 写成可执行文件完整路径（例如 <code>C:\\\\Users\\\\you\\\\.agentlink\\\\agentlink.exe</code>）。可通过 <code>--server https://你的控制面地址</code> 覆盖控制面，或使用环境变量 <code>AGENTLINK_TARGET</code> 设置目标 Key。</p>
+        <p>在支持 stdio MCP 的客户端配置中加入以下服务器条目（<code>--target</code> 可省略，默认自动选择唯一在线且允许的机器）：</p>
+        ${code(JSON.stringify({ mcpServers: { agentlink: { command: 'agentlink', args: ['mcp'] } } }, null, 2), true)}
+        <p>Windows 中如果 <code>agentlink</code> 不在 PATH，请将 <code>command</code> 写成可执行文件完整路径。可通过 <code>args</code> 中的 <code>--server https://你的控制面地址</code> 覆盖控制面，或使用 <code>--target 构建机</code> / 环境变量 <code>AGENTLINK_TARGET</code> 固定默认目标（支持同账号设备名称、主机名、备注、key_id 或完整 Key）。</p>
       </section>
       <section class="doc-section">
         <h2>2. 提供的工具</h2>
         <div class="doc-table-wrap"><table class="doc-table"><thead><tr><th>工具</th><th>用途</th></tr></thead><tbody>
-          <tr><td><code>agentlink_exec</code></td><td>在目标设备执行非交互式 Shell 命令，返回 exit_code、stdout、stderr、route</td></tr>
-          <tr><td><code>agentlink_status</code></td><td>查看设备在线状态、主机信息、ACL 模式与最近心跳</td></tr>
-          <tr><td><code>agentlink_terminals</code></td><td>列出目标设备可用的交互式终端</td></tr>
+          <tr><td><code>agentlink_devices</code></td><td>列出同账号已绑定设备、在线状态、ACL 模式以及是否允许本机操作</td></tr>
+          <tr><td><code>agentlink_exec</code></td><td>在目标设备执行非交互式 Shell 命令，返回 exit_code、stdout、stderr、route；可选参数 <code>target</code></td></tr>
+          <tr><td><code>agentlink_status</code></td><td>查看目标设备在线状态、主机信息、ACL 模式与最近心跳；可选参数 <code>target</code></td></tr>
+          <tr><td><code>agentlink_terminals</code></td><td>列出目标设备可用的交互式终端；可选参数 <code>target</code></td></tr>
         </tbody></table></div>
-        <p>MCP 服务复用本机 <code>agentlink setup</code> 生成的调用端身份，自动完成签名，因此同样适用于开启白名单的设备。</p>
+        <p>MCP 服务复用本机 <code>agentlink setup</code> 生成的调用端身份，自动完成签名，因此同样适用于开启白名单的设备。只需在任务中说“操作构建机”或传入 <code>target</code>，即可直接调用同账号允许的机器。</p>
       </section>
       <section class="doc-section">
         <h2>3. 手动验证</h2>
-        ${code('echo \'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\' | agentlink mcp --target al_live_目标设备Key', true)}
+        ${code('echo \'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\' | agentlink mcp', true)}
         <div class="doc-note"><strong>说明：</strong>stdio 模式下标准输出只承载协议消息，日志会写到标准错误；请确保 MCP 客户端只读取协议输出。</div>
         <p>希望 AI 助手更稳定地遵循执行流程？可以同时下载 <a href="/assets/agentlink-skill.md" download="agentlink-skill.md">agentlink-skill.md</a>，或查看<a href="#/docs/skill">Agent Skill</a>。</p>
       </section>`,

@@ -57,7 +57,7 @@ pub async fn serve_panel(ctx: Arc<Ctx>, port: u16) -> Result<(), String> {
         .route("/api/panel/logs", get(api_logs))
         .route("/api/panel/diagnostics", get(api_diagnostics))
         .route("/api/panel/autostart", put(api_autostart))
-        .route("/api/panel/update", get(api_update_get).post(api_update_post))
+        .route("/api/panel/update", get(api_update_get).post(api_update_post).put(api_update_put))
         .route("/api/panel/public-endpoint/verify", post(api_public_endpoint_verify))
         .route("/api/panel/rebind", post(api_rebind))
         .route("/api/panel/action/{action}", post(api_action))
@@ -150,6 +150,7 @@ async fn api_status(State(ctx): State<Arc<Ctx>>, headers: HeaderMap) -> Response
         },
         "panel_port": cfg.panel_port,
         "autostart": cfg.autostart,
+        "auto_update": cfg.auto_update,
     }))
     .into_response()
 }
@@ -369,17 +370,61 @@ async fn api_update_get(State(ctx): State<Arc<Ctx>>, headers: HeaderMap) -> Resp
     let cfg = ctx.snapshot().await;
     if !token_ok(&cfg, &headers, None) { return unauthorized(); }
     match crate::update::check(&cfg).await {
-        Ok(release) => Json(release.as_json()).into_response(),
+        Ok(release) => {
+            let mut v = release.as_json();
+            v["auto_update"] = json!(cfg.auto_update);
+            Json(v).into_response()
+        }
         Err(message) => (StatusCode::BAD_GATEWAY, Json(json!({"error": "UPDATE_CHECK_FAILED", "message": message}))).into_response(),
     }
+}
+
+#[derive(Deserialize)]
+pub struct UpdateSettingsBody {
+    pub auto_update: bool,
+}
+
+async fn api_update_put(
+    State(ctx): State<Arc<Ctx>>,
+    headers: HeaderMap,
+    Json(body): Json<UpdateSettingsBody>,
+) -> Response {
+    let mut cfg = ctx.snapshot().await;
+    if !token_ok(&cfg, &headers, None) { return unauthorized(); }
+    cfg.auto_update = body.auto_update;
+    if let Err(e) = crate::config::save_config(&cfg) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "SAVE_FAILED", "message": e}))).into_response();
+    }
+    *ctx.cfg.write().await = cfg;
+    crate::logs::system(&ctx.logs_dir, 100, json!({"event": "auto_update_changed", "enabled": body.auto_update}));
+    Json(json!({
+        "ok": true,
+        "auto_update": body.auto_update,
+        "message": if body.auto_update { "已开启后台自动更新" } else { "已关闭后台自动更新" }
+    }))
+    .into_response()
 }
 
 async fn api_update_post(State(ctx): State<Arc<Ctx>>, headers: HeaderMap) -> Response {
     let cfg = ctx.snapshot().await;
     if !token_ok(&cfg, &headers, None) { return unauthorized(); }
     match crate::update::check(&cfg).await {
-        Ok(release) if release.available => match crate::update::install(&cfg, &release).await {
-            Ok(()) => Json(json!({"ok": true, "message": format!("已安装 v{}，服务即将自动重启", release.latest)})).into_response(),
+        Ok(release) if release.available => match crate::update::install(
+            &cfg,
+            &release,
+            crate::update::UpdateOrigin::Daemon { allow_elevation: true },
+        )
+        .await
+        {
+            Ok(result) => {
+                let message = format!("已安装 v{}，服务即将自动重启", result.version);
+                // Give the HTTP response time to flush; the waiter restarts the daemon from the new binary.
+                tokio::spawn(async {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    std::process::exit(0);
+                });
+                Json(json!({"ok": true, "message": message})).into_response()
+            }
             Err(message) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "UPDATE_FAILED", "message": message}))).into_response(),
         },
         Ok(_) => Json(json!({"ok": true, "message": "当前已是最新版本"})).into_response(),

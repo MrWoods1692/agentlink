@@ -9,6 +9,7 @@ mod mcp;
 mod panel;
 mod network;
 mod proc;
+mod targets;
 mod update;
 
 use clap::{Parser, Subcommand};
@@ -45,8 +46,17 @@ enum Commands {
     Stop,
     /// 重启后台守护进程
     Restart,
-    /// 查看设备绑定、在线状态、链路与中继
-    Status,
+    /// 查看设备绑定、在线状态、链路与中继（可用 --target 查看同账号目标设备）
+    Status {
+        /// 同账号目标设备：设备名称、主机名、备注或 key_id
+        #[arg(long)]
+        target: Option<String>,
+    },
+    /// 列出同账号下允许当前设备操作的机器
+    Devices {
+        #[arg(long)]
+        json: bool,
+    },
     /// 前台运行守护进程（内部使用）
     #[command(hide = true)]
     Run,
@@ -73,8 +83,9 @@ enum Commands {
     },
     /// 已部署客户端时发起受 ACL 保护的远程命令调用（自动 Ed25519 签名）
     Exec {
+        /// 目标设备：完整 Device Key、同账号设备名称 / 主机名 / 备注 / key_id；仅一台在线允许设备时可省略
         #[arg(long)]
-        target: String,
+        target: Option<String>,
         #[arg(long)]
         cmd: String,
         #[arg(long)]
@@ -91,15 +102,40 @@ enum Commands {
     },
     /// 启动本机 MCP（stdio）服务，向 AI 客户端提供远程执行工具
     Mcp {
-        /// 目标设备的 Device Key（也可用环境变量 AGENTLINK_TARGET）
+        /// 可选默认目标：Device Key、同账号设备名称 / 主机名 / 备注 / key_id（也可用环境变量 AGENTLINK_TARGET）
         #[arg(long)]
         target: Option<String>,
         /// 覆盖控制面地址（默认使用本机配置）
         #[arg(long)]
         server: Option<String>,
     },
-    /// 检查、下载并自动安装新版本
-    Update,
+    /// 检查、下载并自动安装新版本（支持 --check 仅检查、--auto on|off 设置后台自动更新）
+    Update {
+        /// 仅检查是否有新版本，不下载安装
+        #[arg(long)]
+        check: bool,
+        /// 开启或关闭后台自动更新：on / off
+        #[arg(long, value_name = "on|off")]
+        auto: Option<String>,
+    },
+    /// 内部使用：替换程序文件并清理旧版本
+    #[command(hide = true, name = "__apply-update")]
+    ApplyUpdate {
+        #[arg(long)]
+        job: String,
+    },
+    /// 内部使用：等待旧守护进程退出后启动新版本
+    #[command(hide = true, name = "__apply-waiter")]
+    ApplyWaiter {
+        #[arg(long)]
+        target: String,
+        #[arg(long)]
+        status: String,
+        #[arg(long)]
+        parent_pid: u32,
+        #[arg(long)]
+        version: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -161,7 +197,8 @@ async fn main() {
             std::thread::sleep(std::time::Duration::from_millis(600));
             commands::cmd_start()
         }
-        Commands::Status => commands::cmd_status().await,
+        Commands::Status { target } => commands::cmd_status(target).await,
+        Commands::Devices { json } => commands::cmd_devices(json).await,
         Commands::Run => commands::cmd_run().await,
         Commands::RestartWaiter { pid } => {
             commands::restart_after_exit(pid);
@@ -196,7 +233,17 @@ async fn main() {
         Commands::Exec { target, cmd, cwd, timeout } => commands::cmd_exec(target, cmd, cwd, timeout).await,
         Commands::Panel { open, port } => commands::cmd_panel(open, port),
         Commands::Mcp { target, server } => mcp::run(target, server).await,
-        Commands::Update => commands::cmd_update().await,
+        Commands::Update { check, auto } => commands::cmd_update(commands::UpdateOpts { check, auto }).await,
+        Commands::ApplyUpdate { job } => update::run_apply_helper(std::path::Path::new(&job)),
+        Commands::ApplyWaiter { target, status, parent_pid, version } => {
+            update::run_apply_waiter(
+                std::path::PathBuf::from(target),
+                std::path::PathBuf::from(status),
+                parent_pid,
+                version,
+            );
+            Ok(())
+        }
     };
     if let Err(e) = result {
         eprintln!("错误: {}", e);

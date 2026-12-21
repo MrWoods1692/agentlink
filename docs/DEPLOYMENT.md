@@ -40,7 +40,22 @@ GitHub Release 会生成以下资产（官网「下载」页与 `site_settings.d
 - `agentlink-x86_64-pc-windows-msvc.exe`（便携版，`agentlink update` 自更新使用）
 - `AgentLink-Setup-<版本>-x64.exe`（Inno Setup 生成的 Windows 可视化安装器，官网 Windows 卡片默认下载此项）
 
-安装器由 `installer/agentlink.iss` 定义，CI 在 Windows runner 上用 Inno Setup 6 编译；安装时可选加入 PATH、创建桌面快捷方式、完成后运行初始化向导，卸载会自动移除 PATH 条目。
+安装器由 `installer/agentlink.iss` 定义，CI 在 Windows runner 上用 Inno Setup 6 编译。当前实现要点：
+
+- 默认安装目录为用户可写的 `%LOCALAPPDATA%\Programs\AgentLink`，更新与后台自动更新不需要反复提权；安装器本身仍请求一次管理员权限，用于终止旧版进程、删除旧版 `C:\Program Files\AgentLink` 残留、清理 Machine/User PATH 中指向旧版本的条目。
+- 安装前会 `taskkill` 现有 `agentlink.exe` / `agentlink.old.exe` 进程再替换文件，避免“重装后旧版本仍在运行”的冲突；PATH 条目写入当前用户 PATH 并置顶。
+- 安装完成后运行 `agentlink setup --yes` 验证 Key 并注册当前用户开机自启（`HKCU\...\Run\AgentLink` 指向新路径）。打开桌面/开始菜单的「AgentLink 本地面板」快捷方式会自动启动后台守护进程。
+
+客户端自更新（`agentlink update` 与守护进程后台自动更新）：
+
+1. 通过控制面 `/api/v1/public/site-config` 的 `download_links.version` 判断新版本，优先使用后台为当前平台配置的 HTTPS 地址（`windows_x64`、`linux_x64` 等），未配置时回退到 GitHub Release 对应版本资产。
+2. 流式下载到 `AGENTLINK_HOME/updates/` 后校验文件魔数、大小并执行 `--version` 确认版本不低于服务端声明；校验失败不会替换现有程序。
+3. 由下载的新二进制作为独立“更新助手”（`__apply-update`）执行替换：Windows 先停止所有 `agentlink*.exe ... run` 守护进程并重命名旧文件，再写入新文件；Unix 使用同目录原子 `rename`。替换失败会回滚并保留原版本。
+4. `agentlink update` 在原先守护进程运行时自动用新版本重启；守护进程自更新（面板按钮或自动更新）会先启动一个非提权的等待进程（`__apply-waiter`），在替换完成后启动新版本并记录 `update_applied` / `update_failed` 日志。
+5. 若旧版本安装在 Program Files 等受保护目录，Windows 上 `agentlink update` 会通过 UAC 启动提权助手完成本次更新；后台静默自动更新不会弹 UAC，会记录日志并在面板提示手动点击更新。重新安装一次新安装器迁移到用户目录后，后续自动更新完全无需管理员权限。
+6. 守护进程启动时持有 `AGENTLINK_HOME/agentlink.lock` 单实例锁，重复启动会被拒绝并提示已有 PID；旧版本更新留下的 `agentlink.old.exe` 会在下次启动时自动清理。
+
+自动更新配置：默认开启（`auto_update = true`）；`agentlink update --auto off|on` 修改配置，面板「Key 与服务 → 后台自动更新」可切换；环境变量 `AGENTLINK_AUTO_UPDATE=0` 可临时禁用，`AGENTLINK_UPDATE_INITIAL_SECS` / `AGENTLINK_UPDATE_INTERVAL_SECS` 可调整首次检查延迟（默认 120 秒）与周期（默认 6 小时）。
 
 macOS 版本可在本地 `cargo build --release -p agentlink-cli` 构建（暂未在 CI 中发布，因当前 GitHub 账号的 macOS runner 不可用）。
 
