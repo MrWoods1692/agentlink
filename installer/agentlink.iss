@@ -90,7 +90,9 @@ begin
     'Key 为必填项，安装器会在安装完成后验证 Key 并绑定此设备。');
   KeyPage.Add('控制面服务器地址:', False);
   KeyPage.Add('Device Key:', False);
-  KeyPage.Values[0] := 'https://agentlink.mrcwoods.com';
+  KeyPage.Values[0] := ExpandConstant('{param:SERVER|https://agentlink.mrcwoods.com}');
+  // Silent/unattended installs can pass /KEY=al_live_... and /SERVER=https://...
+  KeyPage.Values[1] := ExpandConstant('{param:KEY|}');
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -104,13 +106,15 @@ begin
     K := Trim(KeyPage.Values[1]);
     if (S = '') or (Pos('http://', Lowercase(S)) <> 1) and (Pos('https://', Lowercase(S)) <> 1) then
     begin
-      MsgBox('请输入有效的控制面服务器地址（http:// 或 https:// 开头）。', mbError, MB_OK);
+      if not WizardSilent then
+        MsgBox('请输入有效的控制面服务器地址（http:// 或 https:// 开头）。', mbError, MB_OK);
       Result := False;
       Exit;
     end;
     if (K = '') or (Pos('al_live_', K) <> 1) then
     begin
-      MsgBox('请填写有效的 Device Key（以 al_live_ 开头）。可在官网控制台「设备与 Key」中生成。', mbError, MB_OK);
+      if not WizardSilent then
+        MsgBox('请填写有效的 Device Key（以 al_live_ 开头）。可在官网控制台「设备与 Key」中生成。', mbError, MB_OK);
       Result := False;
     end;
   end;
@@ -244,11 +248,17 @@ begin
   Params := 'setup --server "' + S + '" --key "' + K + '" --yes --relay false';
   Cmd := '/c ""' + Exe + '" ' + Params + ' > "' + LogFile + '" 2>&1"';
   if Exec(ExpandConstant('{cmd}'), Cmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
-    MsgBox('安装完成，Device Key 已验证，设备绑定成功。' + #13#10 +
-      '现在即可用 agentlink devices / agentlink exec 操作同账号允许的机器；' + #13#10 +
-      '打开 AgentLink 本地面板（桌面快捷方式）会自动启动后台守护进程。', mbInformation, MB_OK)
+  begin
+    if not WizardSilent then
+      MsgBox('安装完成，Device Key 已验证，设备绑定成功。' + #13#10 +
+        '现在即可用 agentlink devices / agentlink exec 操作同账号允许的机器；' + #13#10 +
+        '打开 AgentLink 本地面板（桌面快捷方式）会自动启动后台守护进程。', mbInformation, MB_OK);
+  end
   else
-    MsgBox('安装完成，但设备绑定失败。' + #13#10 + '请查看日志: ' + LogFile + #13#10 + '确认 Key 有效且网络可达后，运行 agentlink setup 重试。', mbError, MB_OK);
+  begin
+    if not WizardSilent then
+      MsgBox('安装完成，但设备绑定失败。' + #13#10 + '请查看日志: ' + LogFile + #13#10 + '确认 Key 有效且网络可达后，运行 agentlink setup 重试。', mbError, MB_OK);
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
